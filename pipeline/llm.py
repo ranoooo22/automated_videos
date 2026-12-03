@@ -28,6 +28,7 @@ class LLM:
             names = ", ".join(p["key_env"] for p in self.cfg["providers"])
             raise LLMError(f"No LLM API key set. Set at least one of: {names}")
         self.dead_models: set[str] = set()
+        self.good_model: str | None = None
         # Model names get retired constantly. Ask each provider what exists right
         # now and append the best candidates after the ones listed in config.
         for p in self.providers:
@@ -41,48 +42,64 @@ class LLM:
 
     # ---- public -------------------------------------------------------
     def text(self, system: str, user: str, temperature: float | None = None) -> str:
+        # Free tiers answer 429/503 a lot. Quotas are per model, so on failure we
+        # move on to the next model immediately and only sleep when a whole pass
+        # over every model failed.
         last = None
-        for round_ in range(3):  # whole chain again after a pause if everything is overloaded
+        for pass_ in range(6):
             try:
                 return self._text_once(system, user, temperature)
             except LLMError as e:
                 last = e
-                if round_ < 2:
-                    log.warning("all providers failed, retrying chain in 90s")
-                    time.sleep(90)
+                if pass_ < 5:
+                    wait = 20 * (pass_ + 1)
+                    log.warning("every model failed this pass, waiting %ss", wait)
+                    time.sleep(wait)
         raise last
+
+    def _candidates(self):
+        out = []
+        for p in self.providers:
+            for model in p["models"][:6]:
+                if f"{p['name']}:{model}" not in self.dead_models:
+                    out.append((p, model))
+        # the model that answered last time goes first: it usually works again
+        out.sort(key=lambda pm: f"{pm[0]['name']}:{pm[1]}" != self.good_model)
+        return out
 
     def _text_once(self, system: str, user: str, temperature: float | None = None) -> str:
         temp = self.cfg.get("temperature", 0.8) if temperature is None else temperature
         errors = []
-        for p in self.providers:
-            for model in p["models"][:6]:
-                key = f"{p['name']}:{model}"
-                if key in self.dead_models:
-                    continue
-                for attempt in range(self.cfg.get("max_retries_per_model", 3)):
-                    try:
-                        out = self._call(p, model, system, user, temp)
-                        out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip()
-                        if not out:
-                            raise RuntimeError("empty response")
-                        log.info("LLM ok via %s", key)
-                        return out
-                    except _ModelGone as e:
-                        log.warning("model %s unavailable: %s", key, e)
-                        self.dead_models.add(key)
-                        errors.append(f"{key}: {e}")
-                        break
-                    except _RateLimited as e:
-                        wait = min(60, 10 * (attempt + 1))
-                        log.warning("rate limited on %s, waiting %ss", key, wait)
-                        errors.append(f"{key}: {e}")
-                        time.sleep(wait)
-                    except Exception as e:  # network, 5xx (overloaded), malformed
-                        wait = 15 * (attempt + 1)
-                        log.warning("error on %s (waiting %ss): %s", key, wait, str(e)[:200])
-                        errors.append(f"{key}: {str(e)[:300]}")
-                        time.sleep(wait)
+        for p, model in self._candidates():
+            key = f"{p['name']}:{model}"
+            try:
+                out = self._call(p, model, system, user, temp)
+                out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip()
+                if not out:
+                    raise RuntimeError("empty response")
+                if key != self.good_model:
+                    log.info("LLM ok via %s", key)
+                self.good_model = key
+                return out
+            except _ModelGone as e:
+                log.warning("model %s unavailable, dropping it: %s", key, str(e)[:150])
+                self.dead_models.add(key)
+            except _RateLimited as e:
+                msg = str(e)
+                # "limit: 0" = this model has no free quota at all; PerDay = used up for today
+                if "limit: 0" in msg or "PerDay" in msg:
+                    log.warning("no free quota left on %s, dropping it for this run", key)
+                    self.dead_models.add(key)
+                else:
+                    log.warning("rate limited on %s, trying next model", key)
+                errors.append(f"{key}: 429 {msg[:150]}")
+            except Exception as e:  # network, 5xx (overloaded), malformed
+                log.warning("error on %s, trying next model: %s", key, str(e)[:150])
+                errors.append(f"{key}: {str(e)[:300]}")
+            if self.good_model == key:
+                self.good_model = None
+        if not errors and not self._candidates():
+            raise LLMError("No usable LLM model left")
         raise LLMError("All LLM providers failed:\n" + "\n".join(errors[-10:]))
 
     def json(self, system: str, user: str, temperature: float | None = None):
@@ -129,7 +146,7 @@ class LLM:
         return r.json()["choices"][0]["message"]["content"]
 
 
-_SKIP = re.compile(r"embed|tts|audio|image|vision-only|whisper|guard|live|native|learnlm|aqa|imagen|veo|robotics|computer|search|transcribe|moderation|gemma", re.I)
+_SKIP = re.compile(r"embed|tts|audio|image|vision-only|whisper|guard|live|native|learnlm|aqa|imagen|veo|robotics|computer|search|transcribe|moderation|gemma|orpheus|allam|safeguard|prompt-guard", re.I)
 
 
 def _version(name: str) -> float:
@@ -176,7 +193,7 @@ class _RateLimited(Exception):
 
 def _raise_for(r: requests.Response):
     if r.status_code == 429:
-        raise _RateLimited(r.text[:200])
+        raise _RateLimited(r.text[:2000])
     if r.status_code in (400, 404) and ("model" in r.text.lower() or "not found" in r.text.lower()):
         raise _ModelGone(r.text[:200])
     if r.status_code >= 400:

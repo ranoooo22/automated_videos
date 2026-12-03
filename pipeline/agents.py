@@ -127,7 +127,7 @@ def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_id
         log.info("script round %d: score %.1f, %d words", round_, overall, words)
         if best is None or overall > best[0]:
             best = (overall, segments)
-        length_ok = lo * 0.9 <= words <= hi * 1.15
+        length_ok = lo * 0.95 <= words <= hi * 1.05
         if overall >= w["critic_min_score"] and length_ok and not crit.get("accuracy_issues"):
             break
         notes = list(crit.get("revision_notes", []))

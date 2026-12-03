@@ -3,7 +3,7 @@
 channel:
   name: "Dharma Path"            # placeholder, change to your channel name
   language: "en"
-  target_words: [1700, 2100]     # ~10-12 min at the configured voice speed
+  target_words: [1450, 1700]     # ~10.5-12 min incl. quotes and pauses (measured: 2269 words = 16.1 min)
   audience: >
     Young men and women (18-35) interested in self-improvement, discipline and
     meaning, who know Stoicism from YouTube but have never seriously met
@@ -27,7 +27,6 @@ llm:
       key_env: OPENROUTER_API_KEY
       base_url: "https://openrouter.ai/api/v1"
       models: []                         # discovered automatically (":free" models only)
-  max_retries_per_model: 3
   temperature: 0.8
 
 writing:
