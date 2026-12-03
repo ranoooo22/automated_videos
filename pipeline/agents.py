@@ -138,7 +138,12 @@ def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_id
         notes += [f"Cut this cliche: {c}" for c in crit.get("cliches", [])]
         notes += problems
         if not length_ok:
-            notes.append(f"The script has {words} words; it MUST be between {lo} and {hi}.")
+            if words > hi:
+                notes.append(f"The script has {words} words; it MUST be between {lo} and {hi}. "
+                             f"Cut about {words - (lo + hi) // 2} words: remove whole sentences and the weakest paragraph, "
+                             "do not just shorten words.")
+            else:
+                notes.append(f"The script has {words} words; it MUST be between {lo} and {hi}. Add about {(lo + hi) // 2 - words} words of concrete scene.")
         revision = (
             "\n\nThis is a REVISION. Your previous draft is below, followed by the editor's notes. "
             "Rewrite the full script, keeping what works and fixing every note.\n\nPREVIOUS DRAFT:\n"
@@ -146,7 +151,25 @@ def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_id
             + "\n\nEDITOR NOTES:\n"
             + "\n".join(f"- {n}" for n in notes)
         )
-    return best[1], history
+    segments = best[1]
+    words = narration_words(segments)
+    if words > hi * 1.05:  # writers overshoot; a dedicated cutting pass works better than another rewrite
+        target = (lo + hi) // 2
+        raw = llm.text(
+            "You are a film editor who tightens narration scripts. Output only the script.",
+            "Shorten this narration script to about " + str(target) + f" words (now {words}). "
+            "Cut whole sentences and the weakest passages; keep the hook, the case study's key scenes, "
+            "every [[BGx.y]] verse marker line exactly as it is, the [pause] marks you keep, and the final line. "
+            "Do not add anything new. Same format: plain paragraphs separated by blank lines.\n\n"
+            + render_for_review(segments, corpus, tr, markers_only=True),
+            temperature=0.3,
+        )
+        cut, _ = parse_script(raw, set(verse_ids), w["max_quotes_per_video"])
+        cw = narration_words(cut)
+        log.info("cutting pass: %d -> %d words", words, cw)
+        if lo * 0.85 <= cw < words:
+            segments = cut
+    return segments, history
 
 
 def parse_script(raw: str, allowed: set[str], max_quotes: int):
@@ -191,11 +214,11 @@ def _unpause(s: str) -> str:
     return re.sub(r"\s*\[pause\]", "", s, flags=re.I)
 
 
-def render_for_review(segments, corpus: Corpus, tr: str) -> str:
+def render_for_review(segments, corpus: Corpus, tr: str, markers_only=False) -> str:
     out = []
     for s in segments:
         if s["type"] == "quote":
-            out.append(f"[[{s['verse']}]] [{corpus.get(s['verse']).text(tr)}]")
+            out.append(f"[[{s['verse']}]]" if markers_only else f"[[{s['verse']}]] [{corpus.get(s['verse']).text(tr)}]")
         else:
             out.append(s["text"])
     return "\n\n".join(out)
