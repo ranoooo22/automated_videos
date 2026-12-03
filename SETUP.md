@@ -7,7 +7,7 @@
 - **Automatischer Upload (später):** Zusätzlich Schritt 1 und 2. Sobald die drei
   `YT_...`-Secrets gesetzt sind, lädt die Pipeline selbst privat hoch.
 
-Einmalig ca. 1-2 Stunden. Danach läuft alles 2x pro Woche automatisch; du
+Einmalig ca. 1-2 Stunden. Danach entsteht jeden Morgen automatisch ein Video; du
 bekommst pro Video eine GitHub-Mail und schaltest es in YouTube Studio auf
 öffentlich.
 
@@ -89,9 +89,13 @@ YouTube Studio → Audio-Mediathek → 5-10 ruhige, dunkle Ambient-Tracks
 Actions → "Produce video" → "Run workflow" → Häkchen **Upload aus** → Run.
 Nach ca. 20-40 Min. liegt das Video als Artefakt im Lauf zum Download.
 Anschauen, Feedback geben, Prompts anpassen. Wenn es passt: nochmal mit
-Upload an. Ab dann läuft der Zeitplan (Di + Fr) selbst.
+Upload an. Ab dann läuft der Zeitplan (täglich 09:17 Schweizer Winterzeit, 10:17 Sommerzeit) selbst.
 
 ## Dein Wochenablauf danach
+
+Pro Tag entsteht 1 Video, hochgeladen werden nur die besten 3 pro Woche.
+Die anderen verwirfst du (Issue schliessen). Downloads bleiben 14 Tage, du
+kannst also am Ende der Woche in Ruhe auswählen.
 
 Manueller Upload:
 1. Mail "Ready: ..." kommt. Darin: Download-Link und Titel/Beschreibung/Tags zum Kopieren.
