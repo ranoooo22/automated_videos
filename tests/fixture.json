@@ -1,22 +1,135 @@
 {
- "idea": {"title": "You Are Your Own Enemy", "thesis": "The Gita says the self that holds you back and the self that saves you are the same self.",
-          "story": "Arjuna on the battlefield of Kurukshetra (Bhagavad Gita)", "concepts": ["atman", "dharma"],
-          "thumbnail_text": "THE ENEMY WITHIN"},
+ "idea": {
+  "title": "You Are Your Own Enemy",
+  "thesis": "The Gita says the self that holds you back and the self that saves you are the same self.",
+  "story": "Arjuna on the battlefield of Kurukshetra (Bhagavad Gita)",
+  "concepts": [
+   "atman",
+   "dharma"
+  ],
+  "thumbnail_text": "THE ENEMY WITHIN"
+ },
  "segments": [
-  {"type": "narration", "text": "You have been waiting for someone to save you. A mentor. A better job. The right person. A morning where you finally wake up different. It is not coming."},
-  {"type": "narration", "text": "Five thousand years of tradition put it in a single sentence, spoken on a battlefield to a man who had just dropped his bow."},
-  {"type": "quote", "verse": "BG6.5"},
-  {"type": "narration", "text": "Read it again. The friend and the enemy are not two people. They are one. The voice that tells you to stay in bed is the same voice that could tell you to rise. Nobody else has access to it. That is the curse. And it is the only way out."},
-  {"type": "quote", "verse": "BG2.47"},
-  {"type": "narration", "text": "Krishna does not promise Arjuna victory. He promises him something harder: a duty without a guarantee. Most people never begin, because they want the result before they pay for it."}
+  {
+   "type": "narration",
+   "text": "You have been waiting for someone to save you. A mentor. A better job. The right person. A morning where you finally wake up different. It is not coming."
+  },
+  {
+   "type": "narration",
+   "text": "Five thousand years of tradition put it in a single sentence, spoken on a battlefield to a man who had just dropped his bow."
+  },
+  {
+   "type": "quote",
+   "verse": "BG6.5"
+  },
+  {
+   "type": "narration",
+   "text": "Read it again. The friend and the enemy are not two people. They are one. [pause] The voice that tells you to stay in bed is the same voice that could tell you to rise. Nobody else has access to it. That is the curse. And it is the only way out."
+  },
+  {
+   "type": "quote",
+   "verse": "BG2.47"
+  },
+  {
+   "type": "narration",
+   "text": "Krishna does not promise Arjuna victory. He promises him something harder: a duty without a guarantee. Most people never begin, because they want the result before they pay for it."
+  }
  ],
  "visual_plan": [
-  {"paragraph": 0, "shots": [{"commons": "x", "stock": "man alone", "prefer": "stock"}, {"commons": "y", "stock": "alarm", "prefer": "stock"}]},
-  {"paragraph": 1, "shots": [{"commons": "Kurukshetra painting", "stock": "battlefield", "prefer": "commons"}]},
-  {"paragraph": 2, "shots": [{"commons": "Krishna Arjuna", "stock": "", "prefer": "commons"}]},
-  {"paragraph": 3, "shots": [{"commons": "a", "stock": "mirror", "prefer": "stock"}, {"commons": "b", "stock": "fog", "prefer": "stock"}, {"commons": "c", "stock": "sunrise", "prefer": "stock"}]},
-  {"paragraph": 4, "shots": [{"commons": "Gita manuscript", "stock": "", "prefer": "commons"}]},
-  {"paragraph": 5, "shots": [{"commons": "chariot", "stock": "road", "prefer": "commons"}, {"commons": "bow", "stock": "mountain", "prefer": "stock"}]}
+  {
+   "paragraph": 0,
+   "keyword": "It is not coming",
+   "shots": [
+    {
+     "source": "stock",
+     "query": "man alone fog",
+     "stock": "fog"
+    },
+    {
+     "source": "art",
+     "query": "Caspar David Friedrich Wanderer",
+     "stock": "clouds"
+    }
+   ]
+  },
+  {
+   "paragraph": 1,
+   "keyword": null,
+   "shots": [
+    {
+     "source": "art",
+     "query": "Kurukshetra painting",
+     "stock": "battlefield"
+    }
+   ]
+  },
+  {
+   "paragraph": 2,
+   "keyword": null,
+   "shots": [
+    {
+     "source": "art",
+     "query": "Krishna Arjuna",
+     "stock": ""
+    }
+   ]
+  },
+  {
+   "paragraph": 3,
+   "keyword": "the curse",
+   "shots": [
+    {
+     "source": "film",
+     "query": "India 1920s film",
+     "stock": "mirror"
+    },
+    {
+     "source": "art",
+     "query": "Rembrandt self portrait",
+     "stock": "fog"
+    },
+    {
+     "source": "stock",
+     "query": "sunrise",
+     "stock": "sunrise"
+    }
+   ]
+  },
+  {
+   "paragraph": 4,
+   "keyword": null,
+   "shots": [
+    {
+     "source": "art",
+     "query": "Gita manuscript",
+     "stock": ""
+    }
+   ]
+  },
+  {
+   "paragraph": 5,
+   "keyword": "duty",
+   "shots": [
+    {
+     "source": "art",
+     "query": "chariot",
+     "stock": "road"
+    },
+    {
+     "source": "stock",
+     "query": "mountain",
+     "stock": "mountain"
+    }
+   ]
+  }
  ],
- "metadata": {"description": "Test description.", "chapter_labels": ["Start"], "tags": ["test"]}
+ "metadata": {
+  "description": "Test description.",
+  "chapter_labels": [
+   "Start"
+  ],
+  "tags": [
+   "test"
+  ]
+ }
 }

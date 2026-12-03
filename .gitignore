@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 client_secret*.json
 .env
+voice_samples/

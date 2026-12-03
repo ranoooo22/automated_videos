@@ -24,8 +24,9 @@ from pathlib import Path
 from pipeline import ROOT, load_config
 from pipeline import agents
 from pipeline.corpus import Corpus
-from pipeline.render import assemble, thumbnail, verse_card
-from pipeline.visuals import Fetcher, split_shots
+from pipeline.render import FPS, assemble, thumbnail
+from pipeline import facts as facts_mod
+from pipeline.visuals import Fetcher
 
 log = logging.getLogger("run")
 _T = {"last": time.time(), "stages": {}}
@@ -98,11 +99,13 @@ def main():
     # 3. research: candidate verses from the corpus
     if "verses" not in st:
         st["verses"] = agents.research(corpus, cfg, idea)
+    if "facts" not in st:
+        st["facts"] = facts_mod.gather(idea) if not args.fixture else ""
 
     # 4-6. outline, script, critic loop
     if "segments" not in st:
-        st["outline"] = agents.outline(llm, cfg, corpus, idea, st["verses"])
-        segs, critiques = agents.write_and_critique(llm, cfg, corpus, idea, st["verses"], st["outline"])
+        st["outline"] = agents.outline(llm, cfg, corpus, idea, st["verses"], st["facts"])
+        segs, critiques = agents.write_and_critique(llm, cfg, corpus, idea, st["verses"], st["outline"], st["facts"])
         st["critiques"] = critiques
         st["segments"] = segs
     segments = st["segments"]
@@ -121,9 +124,11 @@ def main():
                     break
             segs = keep
             st["segments"] = segments = segs
-        timings, total = synthesize(segments, corpus, cfg, out)
+        timings, sentences, total = synthesize(segments, corpus, cfg, out)
+        st["sentences"] = sentences
         st["timings"], st["duration"] = timings, total
     timings, total = st["timings"], st["duration"]
+    sentences = st.data.get("sentences") or [[] for _ in segments]
     mark("voice")
     log.info("narration: %.1f min", total / 60)
 
@@ -133,46 +138,66 @@ def main():
     plan = st["visual_plan"]
     mark("visual_plan")
 
-    # 9. fetch assets, build render jobs with exact frame boundaries
+    # 9. fetch assets, build one render job per paragraph with exact frame boundaries
     if "jobs" not in st:
-        fps = cfg["visuals"]["fps"]
-        lo, hi = cfg["visuals"]["seconds_per_shot"]
         fetch = Fetcher(cfg, out)
-        jobs, frame_pos = [], 0
-        bounds = [s for s, _ in timings] + [total]
-        bounds[0] = 0.0  # first shot covers the lead-in silence
+        lo, hi = cfg["visuals"]["seconds_per_shot"]
         tr = cfg["writing"]["quote_translation"]
+        bounds = [s for s, _ in timings] + [total]
+        bounds[0] = 0.0  # first paragraph covers the lead-in silence
+        jobs, frame_pos, last_kw = [], 0, -999.0
         for i, seg in enumerate(segments):
-            seg_frames = round(bounds[i + 1] * fps) - frame_pos
-            shots = (plan[i]["shots"] if i < len(plan) else []) or [{"commons": "Indian painting", "stock": "candle flame", "prefer": "commons"}]
+            seg_start = bounds[i]
+            seg_frames = round(bounds[i + 1] * FPS) - frame_pos
+            p = plan[i] if i < len(plan) else {}
+            shots = p.get("shots") or [{"source": "art", "query": "Indian miniature painting", "stock": "oil lamp flame dark"}]
+            job = {"out": str(out / "shots" / f"{i:04d}.mp4"), "frames": seg_frames, "shots": [], "keywords": []}
             if seg["type"] == "quote":
                 v = corpus.get(seg["verse"])
-                card = verse_card(v.text(tr), f"BHAGAVAD GITA {v.chapter}.{v.verse}", out / f"verse_{i}.png")
-                asset = fetch.fetch(dict(shots[0], prefer="commons"), seg_frames / fps)
-                if asset["kind"] != "image":  # cards need a still background
+                asset = fetch.fetch(dict(shots[0], source="art"), seg_frames / FPS)
+                if asset["kind"] != "image":  # quote cards need a still background
                     asset = fetch._placeholder(shots[0], 0)
-                jobs.append({**asset, "frames": seg_frames, "overlay": str(card), "out": str(out / "shots" / f"{len(jobs):04d}.mp4")})
+                job["shots"] = [{**asset, "frames": seg_frames}]
+                job["quote"] = {"text": v.text(tr), "ref": f"BHAGAVAD GITA {v.chapter}.{v.verse}",
+                                "word_times": _word_times(sentences[i], seg_start)}
             else:
-                lens = split_shots(seg_frames / fps, len(shots), lo, hi)
-                acc = 0
-                for j, L in enumerate(lens):
-                    f = seg_frames - acc if j == len(lens) - 1 else round(L * fps)
-                    acc += f
-                    asset = fetch.fetch(shots[j % len(shots)], f / fps)
-                    jobs.append({**asset, "frames": f, "out": str(out / "shots" / f"{len(jobs):04d}.mp4")})
+                cuts = _cut_points(sentences[i], seg_start, bounds[i + 1], len(shots), lo, hi)
+                edges = [0] + [round((c - seg_start) * FPS) for c in cuts] + [seg_frames]
+                for j in range(len(edges) - 1):
+                    asset = fetch.fetch(shots[j % len(shots)], (edges[j + 1] - edges[j]) / FPS)
+                    job["shots"].append({**asset, "frames": edges[j + 1] - edges[j]})
+                kw = p.get("keyword")
+                if kw:
+                    t_kw = _keyword_time(sentences[i], kw)
+                    if t_kw is not None and t_kw - last_kw > 25:
+                        job["keywords"].append([max(0, round((t_kw - seg_start + 0.15) * FPS)), kw])
+                        last_kw = t_kw
+            jobs.append(job)
             frame_pos += seg_frames
-        st["jobs"], st["credits"] = jobs, fetch.credits
+        st["credits"] = fetch.credits
+        music = None
+        if cfg["audio"].get("music_dir"):
+            mdir = ROOT / cfg["audio"]["music_dir"]
+            local = sorted(q for q in mdir.glob("*") if q.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg", ".flac")) if mdir.exists() else []
+            if local:
+                import random
+                music = {"path": str(random.choice(local)), "credit": None}
+        if not music and cfg["audio"].get("commons_music"):
+            music = fetch.music(cfg["audio"]["commons_music"], min_seconds=90)
+        st["music"] = music
+        st["jobs"] = jobs
         sources = {}
         for j in jobs:
-            sources[j["source"]] = sources.get(j["source"], 0) + 1
-        log.info("assets by source: %s", sources)
+            for s in j["shots"]:
+                sources[s["source"]] = sources.get(s["source"], 0) + 1
+        log.info("assets by source: %s, music: %s", sources, (music or {}).get("credit") or (music or {}).get("path"))
     jobs = st["jobs"]
     mark("fetch_assets")
 
     # 10. render
     final = out / "final.mp4"
     if "rendered" not in st:
-        assemble(jobs, out / "narration.wav", out, ROOT / cfg["audio"]["music_dir"], cfg["audio"]["music_volume_db"],
+        assemble(jobs, out / "narration.wav", out, (st.data.get("music") or {}).get("path"), cfg["audio"]["music_volume_db"],
                  workers=int(os.environ.get("RENDER_WORKERS", "2")))
         st["rendered"] = True
     mark("render")
@@ -180,10 +205,10 @@ def main():
     # 11. thumbnail: first real painting if there is one
     thumb = out / "thumbnail.jpg"
     if not thumb.exists():
-        imgs = [j for j in jobs if j["kind"] == "image" and j["source"] == "commons"] or [j for j in jobs if j["kind"] == "image"]
-        if imgs:
-            thumbnail(imgs[0]["path"], idea.get("thumbnail_text", idea["title"]), thumb)
-
+        imgs = [s for j in jobs for s in j["shots"] if s["kind"] == "image"]
+        best = [s for s in imgs if s["source"] == "commons" and s.get("aspect", 1.7) >= 1.2] or [s for s in imgs if s["source"] == "commons"] or imgs
+        if best:
+            thumbnail(best[0]["path"], idea.get("thumbnail_text", idea["title"]), thumb)
     # 12. metadata
     chapters = _chapters(segments, timings)
     if "metadata" not in st:
@@ -216,6 +241,46 @@ def main():
     print(json.dumps(result, indent=1))
 
 
+def _cut_points(sents, start, end, n_shots, lo, hi):
+    """Shot cuts inside a paragraph, placed in the pauses between sentences."""
+    dur = end - start
+    n = max(1, min(n_shots, int(dur // lo) or 1))
+    while dur / n > hi * 1.4:
+        n += 1
+    if n == 1:
+        return []
+    gaps = [s + d + 0.12 for s, d, _ in sents[:-1]]  # just after a sentence ends
+    cuts, prev = [], start
+    for k in range(1, n):
+        ideal = start + dur * k / n
+        ok = [g for g in gaps if g - prev >= lo * 0.75 and end - g >= lo * 0.75 and g not in cuts]
+        c = min(ok, key=lambda g: abs(g - ideal)) if ok else None
+        if c is None or abs(c - ideal) > dur / n * 0.6:
+            c = ideal if ideal - prev >= lo * 0.6 else None
+        if c is not None:
+            cuts.append(c)
+            prev = c
+    return sorted(cuts)
+
+
+def _keyword_time(sents, kw):
+    k = kw.lower()
+    for s, d, text in sents:
+        pos = text.lower().find(k)
+        if pos >= 0:  # roughly when the word is spoken inside the sentence
+            return s + d * pos / max(1, len(text))
+    return None
+
+
+def _word_times(sents, seg_start):
+    out = []
+    for s, d, text in sents:
+        words = text.split()
+        for k in range(len(words)):
+            out.append(s - seg_start + d * 0.92 * k / max(1, len(words)))
+    return out
+
+
 def _chapters(segments, timings, n=5):
     narr = [i for i, s in enumerate(segments) if s["type"] == "narration"]
     if len(narr) < n * 2:
@@ -234,7 +299,10 @@ def _description(md, chapters, st, corpus, cfg):
     if verses:
         parts.append(f"Gita translations: {verses[0].author(tr)}.")
     parts.append("Narration voice is AI-generated.")
-    credits = st.data.get("credits") or []
+    credits = list(st.data.get("credits") or [])
+    mus = (st.data.get("music") or {}).get("credit")
+    if mus:
+        parts += ["", f"Music: {mus}"]
     if credits:
         parts += ["", "Image credits (Wikimedia Commons):"] + [f"- {c}" for c in credits]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(parts)).strip()

@@ -60,7 +60,7 @@ def research(corpus: Corpus, cfg: dict, idea: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------- outline + script
-def outline(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str]) -> dict:
+def outline(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str], facts: str = "") -> dict:
     tr = cfg["writing"]["quote_translation"]
     return llm.json(
         "You are a senior writer of philosophical video essays.",
@@ -71,6 +71,7 @@ def outline(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str
             thesis=idea["thesis"],
             story=idea.get("story", ""),
             concepts=", ".join(idea.get("concepts", [])),
+            facts=facts,
             candidates=corpus.candidates_block([corpus.get(v) for v in verse_ids], tr),
             max_quotes=cfg["writing"]["max_quotes_per_video"],
             target_words=cfg["channel"]["target_words"][1],
@@ -79,7 +80,7 @@ def outline(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str
     )
 
 
-def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str], plan: dict):
+def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_ids: list[str], plan: dict, facts: str = ""):
     """Writer/critic loop. Returns (segments, critique_history)."""
     w = cfg["writing"]
     lo, hi = cfg["channel"]["target_words"]
@@ -97,6 +98,7 @@ def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_id
                 title=idea["title"],
                 thesis=idea["thesis"],
                 outline=json.dumps(plan, ensure_ascii=False, indent=1),
+                facts=facts,
                 candidates=cands,
                 max_quotes=w["max_quotes_per_video"],
                 min_words=lo,
@@ -114,6 +116,7 @@ def write_and_critique(llm: LLM, cfg: dict, corpus: Corpus, idea: dict, verse_id
                 style=_style(),
                 title=idea["title"],
                 thesis=idea["thesis"],
+                facts=facts,
                 script=render_for_review(segments, corpus, tr),
                 words=words,
                 min_words=lo,
@@ -159,7 +162,10 @@ def parse_script(raw: str, allowed: set[str], max_quotes: int):
         for n, part in enumerate(parts):
             if n % 2 == 0:
                 text = _clean(part)
-                if text:
+                if text and not _unpause(text).strip():  # a lone [pause] belongs to the line before
+                    if segments and segments[-1]["type"] == "narration":
+                        segments[-1]["text"] += " [pause]"
+                elif text:
                     segments.append({"type": "narration", "text": text})
             elif part not in allowed:
                 problems.append(f"Verse {part} was not in the allowed list and was removed.")
@@ -178,7 +184,11 @@ def _clean(s: str) -> str:
 
 
 def narration_words(segments) -> int:
-    return sum(len(s["text"].split()) for s in segments if s["type"] == "narration")
+    return sum(len(_unpause(s["text"]).split()) for s in segments if s["type"] == "narration")
+
+
+def _unpause(s: str) -> str:
+    return re.sub(r"\s*\[pause\]", "", s, flags=re.I)
 
 
 def render_for_review(segments, corpus: Corpus, tr: str) -> str:
@@ -198,7 +208,7 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
     lines = []
     for i, (s, d) in enumerate(zip(segments, durations)):
         n = max(1, round(d / ((lo + hi) / 2)))
-        text = s["text"] if s["type"] == "narration" else "(verse) " + corpus.get(s["verse"]).text(tr)
+        text = _unpause(s["text"]) if s["type"] == "narration" else "(verse) " + corpus.get(s["verse"]).text(tr)
         lines.append(f"{i}. [{n} shots, {d:.0f}s] {text}")
     out = llm.json(
         "You are a visual editor for documentary-style video essays.",
@@ -206,16 +216,25 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
            shots_hint="the given number of", paragraphs="\n".join(lines)),
         temperature=0.6,
     )
-    by_idx = {int(p["paragraph"]): p["shots"] for p in out.get("plan", []) if p.get("shots")}
+    by_idx = {}
+    for p in out.get("plan", []):
+        try:
+            by_idx[int(p["paragraph"])] = p
+        except (KeyError, ValueError, TypeError):
+            continue
     plan = []
     for i, s in enumerate(segments):
-        shots = by_idx.get(i) or [{"commons": "Indian miniature painting", "stock": "candle flame dark", "prefer": "commons"}]
-        plan.append({"paragraph": i, "shots": shots})
+        p = by_idx.get(i) or {}
+        shots = p.get("shots") or [{"source": "art", "query": "Indian miniature painting", "stock": "oil lamp flame dark"}]
+        kw = p.get("keyword") if s["type"] == "narration" else None
+        if kw and kw.lower() not in _unpause(s["text"]).lower():
+            kw = None  # must be spoken in this paragraph, otherwise it cannot be synced
+        plan.append({"paragraph": i, "keyword": kw, "shots": shots})
     return plan
 
 
 def metadata(llm: LLM, idea: dict, segments, corpus, chapters: list[float]) -> dict:
-    script = "\n\n".join(s["text"] for s in segments if s["type"] == "narration")
+    script = "\n\n".join(_unpause(s["text"]) for s in segments if s["type"] == "narration")
     verses = ", ".join(f"{corpus.get(s['verse']).chapter}.{corpus.get(s['verse']).verse}"
                        for s in segments if s["type"] == "quote") or "none"
     ch = "\n".join(f"{i}. starts at {_ts(t)}" for i, t in enumerate(chapters))

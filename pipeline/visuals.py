@@ -12,6 +12,7 @@ import hashlib
 import logging
 import os
 import random
+import re
 import time
 from pathlib import Path
 
@@ -40,19 +41,34 @@ class Fetcher:
         self._commons_off_until = 0.0
 
     def fetch(self, shot: dict, seconds: float) -> dict:
-        order = [p for p in self.cfg["visuals"]["providers"] if p != "placeholder"]
-        if shot.get("prefer") == "commons":
-            order = ["commons"] + [p for p in order if p != "commons"]
-        else:  # stock first, paintings as fallback
-            order = [p for p in order if p != "commons"] + (["commons"] if "commons" in order else [])
-        for prov in order:
-            try:
-                got = getattr(self, f"_{prov}")(shot, seconds)
-                if got:
-                    return got
-            except Exception as e:  # provider down, quota, bad result: just try the next
-                log.warning("%s failed for %s: %s", prov, shot, e)
+        """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
+        Old plans with {"commons", "stock", "prefer"} still work."""
+        src = shot.get("source") or ("art" if shot.get("prefer") == "commons" else "stock")
+        q = shot.get("query") or (shot.get("commons") if src == "art" else shot.get("stock"))
+        art_q = q if src == "art" else shot.get("commons") or shot.get("art")
+        stock_q = shot.get("stock") or (q if src == "stock" else None)
+        if src == "film":
+            order = [("film", q), ("stock", stock_q), ("art", art_q)]
+        elif src == "art":
+            order = [("art", q), ("stock", stock_q)]
+        else:
+            order = [("stock", q), ("art", art_q)]
+        for kind, query in order:
+            if not query:
+                continue
+            for prov in self._providers(kind):
+                try:
+                    got = getattr(self, f"_{prov}")({**shot, "commons": query, "stock": query}, seconds)
+                    if got:
+                        return got
+                except Exception as e:  # provider down, quota, bad result: just try the next
+                    log.warning("%s failed for %r: %s", prov, query, str(e)[:200])
         return self._placeholder(shot, seconds)
+
+    def _providers(self, kind):
+        enabled = self.cfg["visuals"]["providers"]
+        want = {"art": ["commons"], "film": ["commons_film"], "stock": ["pexels", "pixabay"]}[kind]
+        return [p for p in want if p in enabled or (p == "commons_film" and "commons" in enabled)]
 
     # ------------------------------------------------------------ providers
     def _commons(self, shot, seconds):
@@ -65,7 +81,7 @@ class Fetcher:
             url = ii.get("thumburl") or ii.get("url")
             if not url or url in self.used or ii.get("mime") not in ("image/jpeg", "image/png"):
                 continue
-            if ii.get("width", 0) < 1200 or ii.get("height", 0) < 700:
+            if max(ii.get("width", 0), ii.get("height", 0)) < 1100 or min(ii.get("width", 0), ii.get("height", 0)) < 650:
                 continue
             meta = ii.get("extmetadata", {})
             lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
@@ -75,17 +91,48 @@ class Fetcher:
             self.used.add(url)
             artist = _strip_html(meta.get("Artist", {}).get("value", "unknown"))
             self.credits.append(f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons")
-            return {"kind": "image", "path": str(path), "source": "commons", "query": q}
+            return {"kind": "image", "path": str(path), "source": "commons", "query": q,
+                    "aspect": ii.get("width", 16) / max(1, ii.get("height", 9))}
         return None
 
-    def _commons_search(self, q: str) -> list:
-        if q in self._commons_cache:
-            return self._commons_cache[q]
+    def _commons_film(self, shot, seconds):
+        """Archival film from Commons (silent-era and early documentary footage)."""
+        q = shot.get("commons")
+        if not q:
+            return None
+        for p in self._commons_search(q, "video"):
+            ii = (p.get("imageinfo") or [{}])[0]
+            url, size = ii.get("url"), ii.get("size", 0)
+            dur = float(ii.get("duration") or 0)
+            if not url or url in self.used or not (ii.get("mime") or "").startswith(("video/webm", "video/ogg")):
+                continue
+            if dur and dur < seconds + 4:
+                continue
+            meta = ii.get("extmetadata", {})
+            lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
+            if not lic.startswith(OK_LICENSES):
+                continue
+            # skip opening titles and end cards: start somewhere in the middle 80%
+            ss = random.uniform(dur * 0.1, max(dur * 0.1, dur * 0.9 - seconds - 2)) if dur else 0
+            if size and size < 150e6:
+                path = str(self._download(url, "." + url.rsplit(".", 1)[-1]))
+            else:
+                path = url  # large film: ffmpeg seeks inside it over HTTP
+            self.used.add(url)
+            artist = _strip_html(meta.get("Artist", {}).get("value", "unknown"))
+            self.credits.append(f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons")
+            return {"kind": "video", "path": path, "ss": round(ss, 2), "source": "commons_film", "query": q, "archival": True}
+        return None
+
+    def _commons_search(self, q: str, filetype: str = "bitmap") -> list:
+        ck = f"{filetype}:{q}"
+        if ck in self._commons_cache:
+            return self._commons_cache[ck]
         if time.time() < self._commons_off_until:
             return []  # cooling down after repeated 429s, let stock footage fill in
         params = {
             "action": "query", "format": "json", "generator": "search",
-            "gsrsearch": f"{q} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": 20,
+            "gsrsearch": f"{q} filetype:{filetype}", "gsrnamespace": 6, "gsrlimit": 20,
             "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime", "iiurlwidth": 2600,
             "maxlag": 5,
         }
@@ -103,7 +150,7 @@ class Fetcher:
                 continue
             r.raise_for_status()
             pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
-            self._commons_cache[q] = pages
+            self._commons_cache[ck] = pages
             return pages
         self._commons_off_until = time.time() + 120
         raise RuntimeError("commons still rate limited after retries, pausing commons for 2 min")
@@ -127,7 +174,8 @@ class Fetcher:
             if f["link"] in self.used:
                 continue
             self.used.add(f["link"])
-            return {"kind": "video", "path": str(self._download(f["link"], ".mp4")), "source": "pexels", "query": q}
+            return {"kind": "video", "path": str(self._download(f["link"], ".mp4")), "source": "pexels", "query": q,
+                    "aspect": (f.get("width") or 16) / max(1, f.get("height") or 9)}
         return None
 
     def _pixabay(self, shot, seconds):
@@ -145,7 +193,8 @@ class Fetcher:
             if not f or not f.get("url") or f["url"] in self.used or (f.get("width") or 0) < 1280:
                 continue
             self.used.add(f["url"])
-            return {"kind": "video", "path": str(self._download(f["url"], ".mp4")), "source": "pixabay", "query": q}
+            return {"kind": "video", "path": str(self._download(f["url"], ".mp4")), "source": "pixabay", "query": q,
+                    "aspect": (f.get("width") or 16) / max(1, f.get("height") or 9)}
         return None
 
     def _placeholder(self, shot, seconds):
@@ -161,7 +210,41 @@ class Fetcher:
         img = (glow[..., None] * base * 255 + rng.normal(0, 4, (h, w, 1))).clip(0, 255).astype(np.uint8)
         path = self.dir / f"placeholder_{seed}.jpg"
         Image.fromarray(img).save(path, quality=92)
-        return {"kind": "image", "path": str(path), "source": "placeholder", "query": shot.get("stock", "")}
+        return {"kind": "image", "path": str(path), "source": "placeholder", "query": shot.get("stock", ""), "aspect": w / h}
+
+    # ------------------------------------------------------------ music
+    def music(self, queries: list[str], min_seconds: float) -> dict | None:
+        """One public-domain / CC-BY recording (Satie, Beethoven, ...) from Commons."""
+        queries = list(queries)
+        random.shuffle(queries)
+        for q in queries:
+            try:
+                pages = self._commons_search(q, "audio")
+            except Exception as e:
+                log.warning("music search failed for %r: %s", q, e)
+                continue
+            random.shuffle(pages)
+            for p in pages:
+                ii = (p.get("imageinfo") or [{}])[0]
+                meta = ii.get("extmetadata", {})
+                lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
+                dur = float(ii.get("duration") or 0)
+                if not ii.get("url") or not lic.startswith(OK_LICENSES) or re.search(r"\b(sa|nc|nd)\b", lic):
+                    continue
+                if dur and dur < min_seconds:
+                    continue
+                if (ii.get("size") or 0) > 120e6:
+                    continue
+                try:
+                    path = self._download(ii["url"], "." + ii["url"].rsplit(".", 1)[-1])
+                except Exception as e:
+                    log.warning("music download failed: %s", e)
+                    continue
+                artist = _strip_html(meta.get("Artist", {}).get("value", "unknown"))
+                credit = f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons"
+                log.info("music: %s", credit)
+                return {"path": str(path), "credit": credit}
+        return None
 
     # ------------------------------------------------------------ util
     def _download(self, url: str, ext: str) -> Path:

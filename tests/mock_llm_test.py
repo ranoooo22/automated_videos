@@ -11,7 +11,7 @@ calls = {"critic": 0}
 def fake_text(self, system, user, temperature=None):
     if "Write the full narration" in user:
         ids = re.findall(r"\[\[(BG\d+\.\d+)\]\]", user)
-        body = "\n\n".join(["You think discipline is the answer. It is not. " * 8] * 6)
+        body = "\n\n".join(["You think discipline is the answer. It is not. [pause] " * 8] * 6) + "\n\n[pause]"
         return body + f"\n\n[[{ids[0]}]]\n\n[[BG99.1]]\n\nThe end lands here."
     raise AssertionError("unexpected text call")
 
@@ -26,9 +26,11 @@ def fake_json(self, system, user, temperature=None):
     if "harsh editor" in user:
         calls["critic"] += 1
         return {"overall": 6 if calls["critic"] == 1 else 8, "accuracy_issues": [], "cliches": ["delve"], "revision_notes": ["tighter"]}
-    if "visual editor" in user:
+    if "picture editor" in user:
         n = len(re.findall(r"^\d+\. \[", user, re.M))
-        return {"plan": [{"paragraph": i, "shots": [{"commons": "q", "stock": "s", "prefer": "stock"}]} for i in range(n)]}
+        return {"plan": [{"paragraph": i, "keyword": "discipline" if i % 3 == 0 else None,
+                          "shots": [{"source": "art", "query": "q", "stock": "s", "idea": "x"},
+                                    {"source": "stock", "query": "s", "stock": "s", "idea": "y"}]} for i in range(n)]}
     if "YouTube metadata" in user:
         return {"description": "d", "chapter_labels": ["a", "b", "c", "d", "e"], "tags": ["x"]}
     raise AssertionError("unexpected json call: " + user[:80])

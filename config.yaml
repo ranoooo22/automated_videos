@@ -3,11 +3,11 @@
 channel:
   name: "Dharma Path"            # placeholder, change to your channel name
   language: "en"
-  target_words: [1450, 1700]     # ~10.5-12 min incl. quotes and pauses (measured: 2269 words = 16.1 min)
+  target_words: [1350, 1600]     # ~10.5-12 min incl. quotes and pauses (measured: 2269 words = 16.1 min)
   audience: >
-    Young men and women (18-35) interested in self-improvement, discipline and
-    meaning, who know Stoicism from YouTube but have never seriously met
-    Hindu philosophy.
+    Young men and women (18-35) who watch philosophy, history and mindset
+    essays (Stoicism, Nietzsche, Machiavelli) and want depth rather than
+    motivation, but have never seriously met Indian and Eastern thought.
 
 # LLM providers are tried in order. A provider without its API key in the
 # environment is skipped. Model lists are tried in order too, so a retired
@@ -38,25 +38,29 @@ writing:
 
 tts:
   engine: kokoro
-  voice: "am_michael"            # deep, calm male voice. Alternatives: am_onyx, bm_george, bm_lewis
-  speed: 0.90
-  pause_between_paragraphs: 0.9  # seconds of silence
-  pause_after_quote: 1.4
+  voice: "am_michael"            # or a blend: "am_michael*0.6+am_onyx*0.4". Alternatives: am_onyx, am_fenrir, bm_george
+  speed: 0.88
+  lead_in: 0.8                   # seconds of silence before the first word
+  pause_between_sentences: 0.32
+  dramatic_pause: 1.0            # extra silence where the script says [pause]
+  pause_between_paragraphs: 1.0
+  pause_after_quote: 1.6
 
 visuals:
-  providers: ["commons", "pexels", "pixabay", "placeholder"]   # tried in order per shot
+  providers: ["commons", "pexels", "pixabay", "placeholder"]   # commons = paintings + archival film
   seconds_per_shot: [6, 11]
   resolution: [1920, 1080]
   fps: 25
-  grade: "dark_warm"             # colour grade applied to every shot
   commons_categories_hint: >
-    Prefer classical Indian paintings (Raja Ravi Varma, Mughal and Rajput
-    miniatures, Kangra and Pahari paintings), temple sculpture, Himalayan
-    landscapes, ghats at dawn, oil lamps, ancient manuscripts.
+    The channel's anchor is Indian art; Western paintings are the occasional
+    metaphor, not the default.
 
 audio:
-  music_dir: "assets/music"      # drop royalty-free tracks here (mp3/wav). Empty = no music.
-  music_volume_db: -24
+  music_dir: "assets/music"      # your own tracks (mp3/wav/flac) win if present
+  # otherwise: a public-domain / CC-BY recording from Wikimedia Commons (credited in the description)
+  commons_music: ["Erik Satie Gnossienne", "Erik Satie Gymnopédie", "Beethoven Moonlight Sonata",
+                  "Chopin Nocturne", "Debussy Clair de lune", "Chopin Prelude E minor", "Satie piano"]
+  music_volume_db: -23
 
 upload:
   privacy: "private"             # Plan C: you flip it to public yourself
