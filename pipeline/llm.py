@@ -28,19 +28,44 @@ class LLM:
             names = ", ".join(p["key_env"] for p in self.cfg["providers"])
             raise LLMError(f"No LLM API key set. Set at least one of: {names}")
         self.dead_models: set[str] = set()
+        # Model names get retired constantly. Ask each provider what exists right
+        # now and append the best candidates after the ones listed in config.
+        for p in self.providers:
+            try:
+                found = discover_models(p)
+            except Exception as e:
+                log.warning("model discovery failed for %s: %s", p["name"], e)
+                found = []
+            p["models"] = list(dict.fromkeys(list(p.get("models", [])) + found))
+            log.info("%s models to try: %s", p["name"], p["models"][:6])
 
     # ---- public -------------------------------------------------------
     def text(self, system: str, user: str, temperature: float | None = None) -> str:
+        last = None
+        for round_ in range(3):  # whole chain again after a pause if everything is overloaded
+            try:
+                return self._text_once(system, user, temperature)
+            except LLMError as e:
+                last = e
+                if round_ < 2:
+                    log.warning("all providers failed, retrying chain in 90s")
+                    time.sleep(90)
+        raise last
+
+    def _text_once(self, system: str, user: str, temperature: float | None = None) -> str:
         temp = self.cfg.get("temperature", 0.8) if temperature is None else temperature
         errors = []
         for p in self.providers:
-            for model in p["models"]:
+            for model in p["models"][:6]:
                 key = f"{p['name']}:{model}"
                 if key in self.dead_models:
                     continue
                 for attempt in range(self.cfg.get("max_retries_per_model", 3)):
                     try:
                         out = self._call(p, model, system, user, temp)
+                        out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip()
+                        if not out:
+                            raise RuntimeError("empty response")
                         log.info("LLM ok via %s", key)
                         return out
                     except _ModelGone as e:
@@ -53,10 +78,11 @@ class LLM:
                         log.warning("rate limited on %s, waiting %ss", key, wait)
                         errors.append(f"{key}: {e}")
                         time.sleep(wait)
-                    except Exception as e:  # network, 5xx, malformed
-                        log.warning("error on %s: %s", key, e)
-                        errors.append(f"{key}: {e}")
-                        time.sleep(3)
+                    except Exception as e:  # network, 5xx (overloaded), malformed
+                        wait = 15 * (attempt + 1)
+                        log.warning("error on %s (waiting %ss): %s", key, wait, str(e)[:200])
+                        errors.append(f"{key}: {str(e)[:300]}")
+                        time.sleep(wait)
         raise LLMError("All LLM providers failed:\n" + "\n".join(errors[-10:]))
 
     def json(self, system: str, user: str, temperature: float | None = None):
@@ -101,6 +127,43 @@ class LLM:
         )
         _raise_for(r)
         return r.json()["choices"][0]["message"]["content"]
+
+
+_SKIP = re.compile(r"embed|tts|audio|image|vision-only|whisper|guard|live|native|learnlm|aqa|imagen|veo|robotics|computer|search|transcribe|moderation|gemma", re.I)
+
+
+def _version(name: str) -> float:
+    m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+    return float(m.group(1)) if m else 0.0
+
+
+def _size_b(name: str) -> float:
+    m = re.findall(r"(\d+(?:\.\d+)?)b\b", name.lower())
+    return max(float(x) for x in m) if m else 0.0
+
+
+def discover_models(p: dict) -> list[str]:
+    key = os.environ[p["key_env"]]
+    if p["name"] == "gemini":
+        r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                         params={"key": key, "pageSize": 1000}, timeout=30)
+        r.raise_for_status()
+        names = [m["name"].removeprefix("models/") for m in r.json().get("models", [])
+                 if "generateContent" in m.get("supportedGenerationMethods", [])]
+        names = [n for n in names if n.startswith("gemini") and not _SKIP.search(n)]
+        # Flash (not lite) first: best quality that is in the free tier. Then lite, then pro.
+        def rank(n):
+            tier = 0 if ("flash" in n and "lite" not in n) else 1 if "flash" in n else 2
+            unstable = ("preview" in n) + ("exp" in n)
+            return (tier, -_version(n), unstable, "latest" not in n)
+        return sorted(names, key=rank)[:6]
+    # OpenAI-compatible providers
+    r = requests.get(p["base_url"].rstrip("/") + "/models", headers={"Authorization": f"Bearer {key}"}, timeout=30)
+    r.raise_for_status()
+    ids = [m["id"] for m in r.json().get("data", []) if not _SKIP.search(m["id"])]
+    if p["name"] == "openrouter":
+        ids = [i for i in ids if i.endswith(":free")]
+    return sorted(ids, key=lambda i: -_size_b(i))[:6]
 
 
 class _ModelGone(Exception):

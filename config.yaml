@@ -11,20 +11,22 @@ channel:
 
 # LLM providers are tried in order. A provider without its API key in the
 # environment is skipped. Model lists are tried in order too, so a retired
-# model name just falls through to the next one.
+# model name just falls through to the next one. Each run also asks the
+# provider which models exist and appends the best ones, so retired names
+# do not break the pipeline.
 llm:
   providers:
     - name: gemini
       key_env: GEMINI_API_KEY
-      models: ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
+      models: ["gemini-flash-latest"]   # more are discovered automatically at runtime
     - name: groq
       key_env: GROQ_API_KEY
       base_url: "https://api.groq.com/openai/v1"
-      models: ["llama-3.3-70b-versatile"]
+      models: []                         # discovered automatically
     - name: openrouter
       key_env: OPENROUTER_API_KEY
       base_url: "https://openrouter.ai/api/v1"
-      models: ["meta-llama/llama-3.3-70b-instruct:free"]
+      models: []                         # discovered automatically (":free" models only)
   max_retries_per_model: 3
   temperature: 0.8
 
