@@ -225,7 +225,10 @@ def render_for_review(segments, corpus: Corpus, tr: str, markers_only=False) -> 
 
 
 # ---------------------------------------------------------------- visuals + metadata
-def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[float], corpus: Corpus) -> list[dict]:
+def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[float], corpus: Corpus,
+                 idea: dict | None = None, batch: int = 8) -> list[dict]:
+    """Picture plan, asked for in batches of paragraphs: small answers survive
+    free-tier output and rate limits, and one bad batch does not sink the video."""
     lo, hi = cfg["visuals"]["seconds_per_shot"]
     tr = cfg["writing"]["quote_translation"]
     lines = []
@@ -233,22 +236,32 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
         n = max(1, round(d / ((lo + hi) / 2)))
         text = _unpause(s["text"]) if s["type"] == "narration" else "(verse) " + corpus.get(s["verse"]).text(tr)
         lines.append(f"{i}. [{n} shots, {d:.0f}s] {text}")
-    out = llm.json(
-        "You are a visual editor for documentary-style video essays.",
-        _p("visuals", hint=cfg["visuals"]["commons_categories_hint"],
-           shots_hint="the given number of", paragraphs="\n".join(lines)),
-        temperature=0.6,
-    )
     by_idx = {}
-    for p in out.get("plan", []):
+    for b in range(0, len(lines), batch):
+        part = lines[b:b + batch]
+        context = f"Video: {idea['title']} (case study: {idea.get('story', '')})\n\n" if idea else ""
         try:
-            by_idx[int(p["paragraph"])] = p
-        except (KeyError, ValueError, TypeError):
+            out = llm.json(
+                "You are a visual editor for documentary-style video essays.",
+                _p("visuals", hint=cfg["visuals"]["commons_categories_hint"],
+                   shots_hint="the given number of", paragraphs=context + "\n".join(part)),
+                temperature=0.6,
+            )
+        except Exception as e:
+            log.warning("visual plan for paragraphs %d-%d failed, using a generic plan: %s", b, b + len(part) - 1, str(e)[:200])
             continue
+        for p in (out.get("plan", []) if isinstance(out, dict) else out):
+            try:
+                by_idx[int(p["paragraph"])] = p
+            except (KeyError, ValueError, TypeError):
+                continue
+    story = (idea or {}).get("story", "Indian miniature painting").split("(")[0].strip()
+    generic = [{"source": "art", "query": f"{story} painting", "stock": "oil lamp flame dark"},
+               {"source": "stock", "query": "smoke dark slow", "stock": "candle flame dark"}]
     plan = []
     for i, s in enumerate(segments):
         p = by_idx.get(i) or {}
-        shots = p.get("shots") or [{"source": "art", "query": "Indian miniature painting", "stock": "oil lamp flame dark"}]
+        shots = p.get("shots") or generic
         kw = p.get("keyword") if s["type"] == "narration" else None
         if kw and kw.lower() not in _unpause(s["text"]).lower():
             kw = None  # must be spoken in this paragraph, otherwise it cannot be synced

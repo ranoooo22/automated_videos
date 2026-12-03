@@ -134,7 +134,7 @@ def main():
 
     # 8. visual plan
     if "visual_plan" not in st:
-        st["visual_plan"] = agents.plan_visuals(llm, cfg, segments, [d for _, d in timings], corpus)
+        st["visual_plan"] = agents.plan_visuals(llm, cfg, segments, [d for _, d in timings], corpus, idea)
     plan = st["visual_plan"]
     mark("visual_plan")
 

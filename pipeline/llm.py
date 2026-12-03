@@ -122,28 +122,33 @@ class LLM:
             body = {
                 "systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": user}]}],
-                "generationConfig": {"temperature": temp, "maxOutputTokens": 8192},
+                "generationConfig": {"temperature": temp, "maxOutputTokens": 32768},
             }
-            r = requests.post(url, params={"key": key}, json=body, timeout=180)
+            r = requests.post(url, params={"key": key}, json=body, timeout=240)
             _raise_for(r)
             data = r.json()
             try:
-                return "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
+                cand = data["candidates"][0]
+                if cand.get("finishReason") == "MAX_TOKENS":
+                    raise RuntimeError("answer cut off (MAX_TOKENS)")
+                return "".join(part.get("text", "") for part in cand["content"]["parts"])
             except (KeyError, IndexError):
                 raise RuntimeError(f"unexpected Gemini response: {str(data)[:300]}")
         # OpenAI-compatible (Groq, OpenRouter, ...)
-        r = requests.post(
-            p["base_url"].rstrip("/") + "/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
-            json={
-                "model": model,
-                "temperature": temp,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            },
-            timeout=180,
-        )
+        body = {
+            "model": model,
+            "temperature": temp,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        if "gpt-oss" in model:  # reasoning models: keep the thinking short so the answer fits
+            body["reasoning_effort"] = "low"
+        r = requests.post(p["base_url"].rstrip("/") + "/chat/completions",
+                          headers={"Authorization": f"Bearer {key}"}, json=body, timeout=240)
         _raise_for(r)
-        return r.json()["choices"][0]["message"]["content"]
+        choice = r.json()["choices"][0]
+        if choice.get("finish_reason") == "length":
+            raise RuntimeError("answer cut off (length)")
+        return choice["message"].get("content") or ""
 
 
 _SKIP = re.compile(r"embed|tts|audio|image|vision-only|whisper|guard|live|native|learnlm|aqa|imagen|veo|robotics|computer|search|transcribe|moderation|gemma|orpheus|allam|safeguard|prompt-guard", re.I)
