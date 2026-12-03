@@ -1,0 +1,101 @@
+# Setup-Anleitung
+
+Einmalig ca. 1-2 Stunden. Danach läuft alles 2x pro Woche automatisch; du
+bekommst pro Video eine GitHub-Mail und schaltest es in YouTube Studio auf
+öffentlich.
+
+## 0. Überblick: was du anlegst
+
+| Was | Wofür | Kosten |
+|---|---|---|
+| GitHub-Konto + **öffentliches** Repo | Code, Zeitplan, Rechenzeit | 0 (öffentliche Repos: Actions-Minuten unbegrenzt) |
+| Google AI Studio API-Key | Skripte schreiben (Gemini) | 0 (Free Tier) |
+| Groq API-Key (optional, empfohlen) | Ersatz-LLM, wenn Gemini limitiert | 0 |
+| Pexels API-Key | Stockvideos | 0 |
+| Pixabay API-Key (optional) | weitere Stockvideos | 0 |
+| YouTube-Kanal + Google-Cloud-Projekt | Upload | 0 |
+
+Kein Schritt verlangt eine Kreditkarte. Falls doch eine Seite danach fragt,
+abbrechen und melden.
+
+## 1. YouTube-Kanal
+
+1. Kanal mit einem Google-Konto anlegen (am besten ein separates Konto nur für das Projekt).
+2. Kanal per Telefon verifizieren: https://www.youtube.com/verify
+   (nötig für eigene Thumbnails und Videos über 15 Min.)
+
+## 2. Google Cloud: YouTube-Upload freischalten
+
+1. https://console.cloud.google.com → neues Projekt anlegen.
+2. "APIs & Services" → "Library" → **YouTube Data API v3** → aktivieren.
+3. "OAuth consent screen" (heisst evtl. "Google Auth Platform"):
+   - User type: **External**
+   - App-Name beliebig, deine E-Mail eintragen
+   - Scopes: nichts hinzufügen nötig
+   - **Publishing status auf "In production" setzen.** Wichtig: Im Modus
+     "Testing" läuft der Token nach 7 Tagen ab und die Automation bricht jede
+     Woche. Eine Google-Prüfung ist für den Eigengebrauch nicht nötig; du
+     klickst beim Login einmal "Advanced → Go to (unsafe)" weg.
+4. "Credentials" → "Create credentials" → "OAuth client ID" → Typ **Desktop app**
+   → JSON herunterladen (`client_secret_....json`). **Nicht ins Repo committen.**
+5. Auf deinem Computer (Python 3 nötig):
+   ```
+   pip install google-auth-oauthlib
+   python scripts/auth_setup.py client_secret_XXXX.json
+   ```
+   Browser öffnet sich → mit dem Kanal-Konto anmelden → den Kanal wählen.
+   Das Script gibt drei Werte aus: `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
+
+Hinweis: Uploads aus ungeprüften API-Projekten sind immer privat (deshalb Plan C).
+Willst du das später ändern, gibt es das "YouTube API Services Audit"-Formular.
+
+## 3. API-Keys holen
+
+- Gemini: https://aistudio.google.com/apikey → "Create API key"
+- Groq: https://console.groq.com/keys
+- Pexels: https://www.pexels.com/api/ → Konto → Key
+- Pixabay: https://pixabay.com/api/docs/ (Key steht nach Login auf der Seite)
+
+## 4. GitHub-Repo
+
+1. Neues **öffentliches** Repo anlegen und diesen Code hineinpushen.
+   (Öffentlich ist ok: Keys liegen nie im Code, nur in den Secrets.)
+2. Settings → Secrets and variables → Actions → "New repository secret", für jeden:
+   `GEMINI_API_KEY`, `GROQ_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`,
+   `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`
+3. Settings → Actions → General → "Workflow permissions" → **Read and write permissions**.
+4. Repo → "Watch" → mindestens "Issues" aktivieren, damit die Mails ankommen.
+
+## 5. Musik (optional, einmalig)
+
+YouTube Studio → Audio-Mediathek → 5-10 ruhige, dunkle Ambient-Tracks
+(Lizenz "Keine Quellenangabe erforderlich") herunterladen und nach
+`assets/music/` committen.
+
+## 6. Erster Lauf
+
+Actions → "Produce video" → "Run workflow" → Häkchen **Upload aus** → Run.
+Nach ca. 20-40 Min. liegt das Video als Artefakt im Lauf zum Download.
+Anschauen, Feedback geben, Prompts anpassen. Wenn es passt: nochmal mit
+Upload an. Ab dann läuft der Zeitplan (Di + Fr) selbst.
+
+## Dein Wochenablauf danach
+
+1. Mail "Ready to publish: ..." kommt.
+2. Link öffnen, Video kurz anschauen, auf "Öffentlich" stellen, Issue schliessen.
+
+## Wenn etwas kaputtgeht
+
+- GitHub mailt dir bei jedem fehlgeschlagenen Lauf.
+- Im Lauf unter "Artifacts" liegen `run.log` und `state.json`: Damit sieht
+  man genau, welche Stufe gescheitert ist.
+- Typische Ursachen: abgelaufener/gesperrter API-Key, geänderter Modellname
+  (→ `config.yaml`, Abschnitt `llm.models`), YouTube-Token widerrufen
+  (→ Schritt 2.5 wiederholen).
+
+## Was du anpassen kannst, ohne Code zu verstehen
+
+- `config.yaml`: Stimme, Länge, Zeitplan-Parameter, Kritiker-Strenge
+- `pipeline/prompts/*.md`: der Stil und das Verhalten jedes Agenten
+- `pronunciations.yaml`: falsch ausgesprochene Sanskrit-Wörter
+- `.github/workflows/produce.yml`, Zeile `cron`: Wochentage/Uhrzeit (UTC)

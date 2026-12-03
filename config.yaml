@@ -1,0 +1,67 @@
+# Central configuration. Everything tunable lives here, not in code.
+
+channel:
+  name: "Dharma Path"            # placeholder, change to your channel name
+  language: "en"
+  target_words: [1700, 2100]     # ~10-12 min at the configured voice speed
+  audience: >
+    Young men and women (18-35) interested in self-improvement, discipline and
+    meaning, who know Stoicism from YouTube but have never seriously met
+    Hindu philosophy.
+
+# LLM providers are tried in order. A provider without its API key in the
+# environment is skipped. Model lists are tried in order too, so a retired
+# model name just falls through to the next one.
+llm:
+  providers:
+    - name: gemini
+      key_env: GEMINI_API_KEY
+      models: ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
+    - name: groq
+      key_env: GROQ_API_KEY
+      base_url: "https://api.groq.com/openai/v1"
+      models: ["llama-3.3-70b-versatile"]
+    - name: openrouter
+      key_env: OPENROUTER_API_KEY
+      base_url: "https://openrouter.ai/api/v1"
+      models: ["meta-llama/llama-3.3-70b-instruct:free"]
+  max_retries_per_model: 3
+  temperature: 0.8
+
+writing:
+  critic_min_score: 7.5          # out of 10; below this the script is revised
+  max_revisions: 2
+  verses_for_research: 18        # how many candidate verses the writer may cite
+  max_quotes_per_video: 4
+  quote_translation: siva        # siva | purohit | gambir | adi (see corpus/gita.jsonl)
+
+tts:
+  engine: kokoro
+  voice: "am_michael"            # deep, calm male voice. Alternatives: am_onyx, bm_george, bm_lewis
+  speed: 0.90
+  pause_between_paragraphs: 0.9  # seconds of silence
+  pause_after_quote: 1.4
+
+visuals:
+  providers: ["commons", "pexels", "pixabay", "placeholder"]   # tried in order per shot
+  seconds_per_shot: [6, 11]
+  resolution: [1920, 1080]
+  fps: 25
+  grade: "dark_warm"             # colour grade applied to every shot
+  commons_categories_hint: >
+    Prefer classical Indian paintings (Raja Ravi Varma, Mughal and Rajput
+    miniatures, Kangra and Pahari paintings), temple sculpture, Himalayan
+    landscapes, ghats at dawn, oil lamps, ancient manuscripts.
+
+audio:
+  music_dir: "assets/music"      # drop royalty-free tracks here (mp3/wav). Empty = no music.
+  music_volume_db: -24
+
+upload:
+  privacy: "private"             # Plan C: you flip it to public yourself
+  category_id: "27"              # Education
+  default_tags: ["hindu philosophy", "bhagavad gita", "vedanta", "self improvement", "spirituality", "mindset"]
+  made_for_kids: false
+
+schedule:
+  history_file: "data/history.json"

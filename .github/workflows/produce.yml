@@ -1,0 +1,111 @@
+name: Produce video
+
+on:
+  schedule:
+    - cron: "17 13 * * 2,5"     # Tuesday and Friday, 13:17 UTC
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to YouTube (private)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # commit data/history.json
+  issues: write     # "video ready" notification
+
+concurrency:
+  group: produce
+  cancel-in-progress: false
+
+jobs:
+  produce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python deps
+        run: pip install -r requirements.txt
+
+      - name: Cache voice model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: kokoro-v1.0
+
+      - name: Produce
+        id: produce
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          RENDER_WORKERS: "2"
+        shell: bash
+        run: |
+          set -o pipefail
+          FLAGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.upload }}" != "true" ]; then FLAGS="--no-upload"; fi
+          python run.py $FLAGS 2>&1 | tee run.log
+          echo "out_dir=$(ls -d out/*/ | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Save history
+        if: success()
+        run: |
+          git config user.name "video-bot"
+          git config user.email "video-bot@users.noreply.github.com"
+          git add data/history.json
+          git commit -m "history: $(jq -r .title ${{ steps.produce.outputs.out_dir }}result.json)" || true
+          git push
+
+      - name: Notify (opens an issue, GitHub emails you)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          R=${{ steps.produce.outputs.out_dir }}result.json
+          ID=$(jq -r .video_id $R)
+          TITLE=$(jq -r .title $R)
+          BODY="**$TITLE** ($(jq -r .duration_min $R) min)
+
+          Critic scores per draft: $(jq -c .critic_scores $R)
+
+          Review and publish: https://studio.youtube.com/video/$ID/edit
+
+          Close this issue once published."
+          [ "$ID" = "null" ] && BODY="Rendered without upload. Download the artifact from this run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh issue create --title "Ready to publish: $TITLE" --body "$BODY"
+
+      - name: Keep run files for debugging
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            run.log
+            out/*/state.json
+            out/*/description.txt
+            out/*/thumbnail.jpg
+
+      - name: Keep the video when not uploaded
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.upload != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ github.run_id }}
+          retention-days: 7
+          path: out/*/final.mp4
