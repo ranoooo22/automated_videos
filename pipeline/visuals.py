@@ -12,6 +12,7 @@ import hashlib
 import logging
 import os
 import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +20,11 @@ import requests
 from PIL import Image
 
 log = logging.getLogger(__name__)
-UA = {"User-Agent": "DharmaPipeline/1.0 (personal non-commercial video project)"}
+# Wikimedia throttles clients that do not identify themselves with a contact URL
+# (https://meta.wikimedia.org/wiki/User-Agent_policy). On GitHub Actions the
+# repository URL is used; locally a generic name.
+_REPO = os.environ.get("GITHUB_REPOSITORY")
+UA = {"User-Agent": "DharmaPipeline/1.1 (" + (f"https://github.com/{_REPO}" if _REPO else "personal non-commercial video project") + ") python-requests"}
 OK_LICENSES = ("public domain", "pd", "cc0", "cc by", "cc-by")
 
 
@@ -30,13 +35,16 @@ class Fetcher:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.used: set[str] = set()
         self.credits: list[str] = []
+        self._commons_last = 0.0
+        self._commons_cache: dict[str, list] = {}
+        self._commons_off_until = 0.0
 
     def fetch(self, shot: dict, seconds: float) -> dict:
-        order = list(self.cfg["visuals"]["providers"])
-        pref = "commons" if shot.get("prefer") == "commons" else "pexels"
-        if pref in order:
-            order.remove(pref)
-            order.insert(0, pref)
+        order = [p for p in self.cfg["visuals"]["providers"] if p != "placeholder"]
+        if shot.get("prefer") == "commons":
+            order = ["commons"] + [p for p in order if p != "commons"]
+        else:  # stock first, paintings as fallback
+            order = [p for p in order if p != "commons"] + (["commons"] if "commons" in order else [])
         for prov in order:
             try:
                 got = getattr(self, f"_{prov}")(shot, seconds)
@@ -51,17 +59,7 @@ class Fetcher:
         q = shot.get("commons")
         if not q:
             return None
-        r = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            params={
-                "action": "query", "format": "json", "generator": "search",
-                "gsrsearch": f"{q} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": 20,
-                "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime", "iiurlwidth": 2600,
-            },
-            headers=UA, timeout=30,
-        )
-        r.raise_for_status()
-        pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+        pages = self._commons_search(q)
         for p in pages:
             ii = (p.get("imageinfo") or [{}])[0]
             url = ii.get("thumburl") or ii.get("url")
@@ -79,6 +77,36 @@ class Fetcher:
             self.credits.append(f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons")
             return {"kind": "image", "path": str(path), "source": "commons", "query": q}
         return None
+
+    def _commons_search(self, q: str) -> list:
+        if q in self._commons_cache:
+            return self._commons_cache[q]
+        if time.time() < self._commons_off_until:
+            return []  # cooling down after repeated 429s, let stock footage fill in
+        params = {
+            "action": "query", "format": "json", "generator": "search",
+            "gsrsearch": f"{q} filetype:bitmap", "gsrnamespace": 6, "gsrlimit": 20,
+            "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime", "iiurlwidth": 2600,
+            "maxlag": 5,
+        }
+        for attempt in range(4):
+            wait = self._commons_last + 1.5 - time.time()  # at most one API call per 1.5 s
+            if wait > 0:
+                time.sleep(wait)
+            self._commons_last = time.time()
+            r = requests.get("https://commons.wikimedia.org/w/api.php", params=params, headers=UA, timeout=30)
+            if r.status_code == 429 or (r.ok and "maxlag" in r.text[:200]):
+                ra = r.headers.get("Retry-After", "")
+                delay = min(60, int(ra) if ra.isdigit() else 10 * (attempt + 1))
+                log.info("commons rate limited, waiting %ss", delay)
+                time.sleep(delay)
+                continue
+            r.raise_for_status()
+            pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+            self._commons_cache[q] = pages
+            return pages
+        self._commons_off_until = time.time() + 120
+        raise RuntimeError("commons still rate limited after retries, pausing commons for 2 min")
 
     def _pexels(self, shot, seconds):
         key = os.environ.get("PEXELS_API_KEY")

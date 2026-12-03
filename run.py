@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from pipeline import ROOT, load_config
@@ -27,6 +28,15 @@ from pipeline.render import assemble, thumbnail, verse_card
 from pipeline.visuals import Fetcher, split_shots
 
 log = logging.getLogger("run")
+_T = {"last": time.time(), "stages": {}}
+
+
+def mark(stage: str):
+    """Record how long the stage that just finished took (cached stages count ~0)."""
+    now = time.time()
+    _T["stages"][stage] = round(now - _T["last"])
+    _T["last"] = now
+    log.info("stage %s took %ss", stage, _T["stages"][stage])
 
 
 class State:
@@ -82,6 +92,7 @@ def main():
         st["ideas"] = ideas
         st["idea"] = agents.select_idea(llm, cfg, ideas)
     idea = st["idea"]
+    mark("ideas")
     log.info("TOPIC: %s", idea["title"])
 
     # 3. research: candidate verses from the corpus
@@ -95,6 +106,7 @@ def main():
         st["critiques"] = critiques
         st["segments"] = segs
     segments = st["segments"]
+    mark("script")
 
     # 7. voice
     if "timings" not in st:
@@ -112,12 +124,14 @@ def main():
         timings, total = synthesize(segments, corpus, cfg, out)
         st["timings"], st["duration"] = timings, total
     timings, total = st["timings"], st["duration"]
+    mark("voice")
     log.info("narration: %.1f min", total / 60)
 
     # 8. visual plan
     if "visual_plan" not in st:
         st["visual_plan"] = agents.plan_visuals(llm, cfg, segments, [d for _, d in timings], corpus)
     plan = st["visual_plan"]
+    mark("visual_plan")
 
     # 9. fetch assets, build render jobs with exact frame boundaries
     if "jobs" not in st:
@@ -153,6 +167,7 @@ def main():
             sources[j["source"]] = sources.get(j["source"], 0) + 1
         log.info("assets by source: %s", sources)
     jobs = st["jobs"]
+    mark("fetch_assets")
 
     # 10. render
     final = out / "final.mp4"
@@ -160,6 +175,7 @@ def main():
         assemble(jobs, out / "narration.wav", out, ROOT / cfg["audio"]["music_dir"], cfg["audio"]["music_volume_db"],
                  workers=int(os.environ.get("RENDER_WORKERS", "2")))
         st["rendered"] = True
+    mark("render")
 
     # 11. thumbnail: first real painting if there is one
     thumb = out / "thumbnail.jpg"
@@ -173,6 +189,7 @@ def main():
     if "metadata" not in st:
         st["metadata"] = agents.metadata(llm, idea, segments, corpus, chapters)
     md = st["metadata"]
+    mark("thumbnail_metadata")
     description = _description(md, chapters, st, corpus, cfg)
     (out / "description.txt").write_text(description)
     tags = list(dict.fromkeys((md.get("tags") or []) + cfg["upload"]["default_tags"]))
@@ -191,7 +208,9 @@ def main():
                         "video_id": st.data.get("video_id"), "date": dt.date.today().isoformat()})
         hist_path.parent.mkdir(parents=True, exist_ok=True)
         hist_path.write_text(json.dumps(history, indent=1, ensure_ascii=False))
-    result = {"title": idea["title"], "video_id": st.data.get("video_id"), "duration_min": round(total / 60, 1),
+    mark("upload_history")
+    log.info("TIMINGS (s): %s", _T["stages"])
+    result = {"stage_seconds": _T["stages"], "title": idea["title"], "video_id": st.data.get("video_id"), "duration_min": round(total / 60, 1),
               "critic_scores": [c.get("overall") for c in st.data.get("critiques", [])], "out_dir": str(out)}
     (out / "result.json").write_text(json.dumps(result, indent=1))
     print(json.dumps(result, indent=1))
