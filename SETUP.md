@@ -36,15 +36,20 @@ abbrechen und melden.
      "Testing" läuft der Token nach 7 Tagen ab und die Automation bricht jede
      Woche. Eine Google-Prüfung ist für den Eigengebrauch nicht nötig; du
      klickst beim Login einmal "Advanced → Go to (unsafe)" weg.
-4. "Credentials" → "Create credentials" → "OAuth client ID" → Typ **Desktop app**
-   → JSON herunterladen (`client_secret_....json`). **Nicht ins Repo committen.**
-5. Auf deinem Computer (Python 3 nötig):
-   ```
-   pip install google-auth-oauthlib
-   python scripts/auth_setup.py client_secret_XXXX.json
-   ```
-   Browser öffnet sich → mit dem Kanal-Konto anmelden → den Kanal wählen.
-   Das Script gibt drei Werte aus: `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`.
+4. "Credentials" (bzw. "Clients") → "Create credentials" → "OAuth client ID":
+   - Application type: **Web application**
+   - Authorized redirect URIs → "Add URI": `https://developers.google.com/oauthplayground`
+   - Erstellen. Client ID und Client Secret notieren (das sind `YT_CLIENT_ID` und `YT_CLIENT_SECRET`).
+5. Refresh-Token holen, ganz im Browser:
+   - https://developers.google.com/oauthplayground öffnen
+   - Zahnrad oben rechts → "Use your own OAuth credentials" anhaken → Client ID + Secret einfügen
+   - Links unten ins Feld "Input your own scopes" eintragen:
+     `https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube`
+   - "Authorize APIs" → mit dem Kanal-Konto anmelden → Kanal wählen → Warnung "unverified app":
+     "Advanced" → "Go to ... (unsafe)" → erlauben
+   - "Exchange authorization code for tokens" klicken
+   - Den **Refresh token** kopieren: das ist `YT_REFRESH_TOKEN`
+   - Alternative mit Python: `scripts/auth_setup.py` (braucht einen Client vom Typ "Desktop app")
 
 Hinweis: Uploads aus ungeprüften API-Projekten sind immer privat (deshalb Plan C).
 Willst du das später ändern, gibt es das "YouTube API Services Audit"-Formular.
