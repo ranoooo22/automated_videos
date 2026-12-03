@@ -175,11 +175,13 @@ def main():
     md = st["metadata"]
     description = _description(md, chapters, st, corpus, cfg)
     (out / "description.txt").write_text(description)
+    tags = list(dict.fromkeys((md.get("tags") or []) + cfg["upload"]["default_tags"]))
+    (out / "title.txt").write_text(idea["title"])
+    (out / "tags.txt").write_text(", ".join(tags))
 
     # 13. upload (private)
     if not args.no_upload and "video_id" not in st:
         from pipeline.upload import upload
-        tags = list(dict.fromkeys((md.get("tags") or []) + cfg["upload"]["default_tags"]))
         st["video_id"] = upload(final, thumb, idea["title"], description, tags, cfg)
 
     # history + result for the notification step

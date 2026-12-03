@@ -1,12 +1,19 @@
 name: Produce video
 
+# Two modes, chosen automatically:
+# - Manual upload (default): YouTube secrets are NOT set. The video, thumbnail,
+#   title, description and tags are stored as a download for 14 days, and an
+#   issue (= e-mail to you) links to them.
+# - Auto upload: YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN are set.
+#   The video is uploaded as PRIVATE and the issue links to YouTube Studio.
+
 on:
   schedule:
     - cron: "17 13 * * 2,5"     # Tuesday and Friday, 13:17 UTC
   workflow_dispatch:
     inputs:
       upload:
-        description: "Upload to YouTube (private)"
+        description: "Upload to YouTube (only if YouTube secrets are set)"
         type: boolean
         default: true
 
@@ -28,13 +35,17 @@ jobs:
         env:
           HAS_LLM: ${{ secrets.GEMINI_API_KEY != '' || secrets.GROQ_API_KEY != '' || secrets.OPENROUTER_API_KEY != '' }}
           HAS_YT: ${{ secrets.YT_REFRESH_TOKEN != '' }}
-          MANUAL_NO_UPLOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.upload != true }}
+          WANT_UPLOAD: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
         run: |
-          if [ "$HAS_LLM" != "true" ] || { [ "$HAS_YT" != "true" ] && [ "$MANUAL_NO_UPLOAD" != "true" ]; }; then
-            echo "::notice::Setup incomplete (missing LLM key or YouTube secrets, see SETUP.md). Skipping."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_LLM" != "true" ]; then
+            echo "::notice::No LLM key set yet (see SETUP.md). Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_YT" = "true" ] && [ "$WANT_UPLOAD" = "true" ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
           else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "upload=false" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v4
@@ -62,8 +73,9 @@ jobs:
           key: kokoro-v1.0
 
       - name: Produce
-        if: steps.setup.outputs.ready == 'true'
         id: produce
+        if: steps.setup.outputs.ready == 'true'
+        shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -74,58 +86,75 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           RENDER_WORKERS: "2"
-        shell: bash
         run: |
           set -o pipefail
           FLAGS=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.upload }}" != "true" ]; then FLAGS="--no-upload"; fi
+          [ "${{ steps.setup.outputs.upload }}" != "true" ] && FLAGS="--no-upload"
           python run.py $FLAGS 2>&1 | tee run.log
-          echo "out_dir=$(ls -d out/*/ | tail -1)" >> "$GITHUB_OUTPUT"
+          OUT=$(ls -d out/*/ | tail -1)
+          echo "out_dir=$OUT" >> "$GITHUB_OUTPUT"
+          # flat folder for the download
+          mkdir -p release
+          cp "$OUT"final.mp4 release/video.mp4
+          cp "$OUT"thumbnail.jpg "$OUT"title.txt "$OUT"description.txt "$OUT"tags.txt release/ 2>/dev/null || true
+
+      - name: Upload video package (manual-upload mode)
+        id: package
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.upload != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ github.run_number }}
+          retention-days: 14
+          compression-level: 0
+          path: release/
 
       - name: Save history
-        if: steps.setup.outputs.ready == 'true' && (success())
+        if: steps.setup.outputs.ready == 'true'
         run: |
           git config user.name "video-bot"
           git config user.email "video-bot@users.noreply.github.com"
           git add data/history.json
-          git commit -m "history: $(jq -r .title ${{ steps.produce.outputs.out_dir }}result.json)" || true
-          git push
+          git commit -m "history: $(cat release/title.txt)" || true
+          git pull --rebase -q && git push
 
-      - name: Notify (opens an issue, GitHub emails you)
-        if: steps.setup.outputs.ready == 'true' && (success())
+      - name: Notify (opens an issue, GitHub e-mails you)
+        if: steps.setup.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ARTIFACT_URL: ${{ steps.package.outputs.artifact-url }}
         run: |
           R=${{ steps.produce.outputs.out_dir }}result.json
-          ID=$(jq -r .video_id $R)
-          TITLE=$(jq -r .title $R)
-          BODY="**$TITLE** ($(jq -r .duration_min $R) min)
+          ID=$(jq -r .video_id "$R")
+          TITLE=$(cat release/title.txt)
+          {
+            echo "**$TITLE** ($(jq -r .duration_min "$R") min). Critic scores per draft: $(jq -c .critic_scores "$R")"
+            echo
+            if [ "$ID" != "null" ]; then
+              echo "Uploaded as private. Review and publish: https://studio.youtube.com/video/$ID/edit"
+            else
+              echo "### Download"
+              echo "${ARTIFACT_URL:-$RUN_URL} (zip with video.mp4, thumbnail.jpg, title, description, tags; kept 14 days)"
+              echo
+              echo "### Title"
+              echo '```'; cat release/title.txt; echo; echo '```'
+              echo "### Description"
+              echo '```'; cat release/description.txt; echo; echo '```'
+              echo "### Tags"
+              echo '```'; cat release/tags.txt; echo; echo '```'
+            fi
+            echo
+            echo "Close this issue once the video is published."
+          } > body.md
+          gh issue create --title "Ready: $TITLE" --body-file body.md
 
-          Critic scores per draft: $(jq -c .critic_scores $R)
-
-          Review and publish: https://studio.youtube.com/video/$ID/edit
-
-          Close this issue once published."
-          [ "$ID" = "null" ] && BODY="Rendered without upload. Download the artifact from this run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          gh issue create --title "Ready to publish: $TITLE" --body "$BODY"
-
-      - name: Keep run files for debugging
-        if: steps.setup.outputs.ready == 'true' && (always())
+      - name: Keep logs for debugging
+        if: always() && steps.setup.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: run-${{ github.run_id }}
+          name: logs-${{ github.run_number }}
           retention-days: 7
           if-no-files-found: ignore
           path: |
             run.log
             out/*/state.json
-            out/*/description.txt
-            out/*/thumbnail.jpg
-
-      - name: Keep the video when not uploaded
-        if: steps.setup.outputs.ready == 'true' && (success() && github.event_name == 'workflow_dispatch' && inputs.upload != true)
-        uses: actions/upload-artifact@v4
-        with:
-          name: video-${{ github.run_id }}
-          retention-days: 7
-          path: out/*/final.mp4

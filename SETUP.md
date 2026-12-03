@@ -1,5 +1,12 @@
 # Setup-Anleitung
 
+**Zwei Modi:**
+- **Manueller Upload (Start):** Nur Schritt 3, 4 und 6 nötig. Du bekommst pro Video
+  eine Mail mit Download-Link (Video, Thumbnail, Titel, Beschreibung, Tags) und
+  lädst selbst hoch.
+- **Automatischer Upload (später):** Zusätzlich Schritt 1 und 2. Sobald die drei
+  `YT_...`-Secrets gesetzt sind, lädt die Pipeline selbst privat hoch.
+
 Einmalig ca. 1-2 Stunden. Danach läuft alles 2x pro Woche automatisch; du
 bekommst pro Video eine GitHub-Mail und schaltest es in YouTube Studio auf
 öffentlich.
@@ -18,13 +25,13 @@ bekommst pro Video eine GitHub-Mail und schaltest es in YouTube Studio auf
 Kein Schritt verlangt eine Kreditkarte. Falls doch eine Seite danach fragt,
 abbrechen und melden.
 
-## 1. YouTube-Kanal
+## 1. YouTube-Kanal (nur für automatischen Upload; den Kanal brauchst du natürlich trotzdem)
 
 1. Kanal mit einem Google-Konto anlegen (am besten ein separates Konto nur für das Projekt).
 2. Kanal per Telefon verifizieren: https://www.youtube.com/verify
    (nötig für eigene Thumbnails und Videos über 15 Min.)
 
-## 2. Google Cloud: YouTube-Upload freischalten
+## 2. Google Cloud: YouTube-Upload freischalten (nur für automatischen Upload)
 
 1. https://console.cloud.google.com → neues Projekt anlegen.
 2. "APIs & Services" → "Library" → **YouTube Data API v3** → aktivieren.
@@ -86,8 +93,20 @@ Upload an. Ab dann läuft der Zeitplan (Di + Fr) selbst.
 
 ## Dein Wochenablauf danach
 
-1. Mail "Ready to publish: ..." kommt.
-2. Link öffnen, Video kurz anschauen, auf "Öffentlich" stellen, Issue schliessen.
+Manueller Upload:
+1. Mail "Ready: ..." kommt. Darin: Download-Link und Titel/Beschreibung/Tags zum Kopieren.
+2. Zip laden, Video anschauen. Gefällt es nicht: Issue schliessen, nichts hochladen.
+3. YouTube Studio → Erstellen → Video hochladen → Titel, Beschreibung, Tags,
+   Thumbnail einfügen. Bei "Veränderte oder synthetische Inhalte" ist für diese
+   Videos "Nein" in der Regel korrekt (keine realistisch wirkenden gefälschten
+   Personen oder Ereignisse); im Zweifel "Ja".
+4. Issue schliessen.
+
+Automatischer Upload:
+1. Mail kommt mit Link zu YouTube Studio.
+2. Video anschauen, auf "Öffentlich" stellen, Issue schliessen.
+
+Downloads werden nach 14 Tagen gelöscht.
 
 ## Wenn etwas kaputtgeht
 
