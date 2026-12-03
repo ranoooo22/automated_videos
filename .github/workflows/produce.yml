@@ -23,26 +23,46 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
+      - name: Check setup
+        id: setup
+        env:
+          HAS_LLM: ${{ secrets.GEMINI_API_KEY != '' || secrets.GROQ_API_KEY != '' || secrets.OPENROUTER_API_KEY != '' }}
+          HAS_YT: ${{ secrets.YT_REFRESH_TOKEN != '' }}
+          MANUAL_NO_UPLOAD: ${{ github.event_name == 'workflow_dispatch' && inputs.upload != true }}
+        run: |
+          if [ "$HAS_LLM" != "true" ] || { [ "$HAS_YT" != "true" ] && [ "$MANUAL_NO_UPLOAD" != "true" ]; }; then
+            echo "::notice::Setup incomplete (missing LLM key or YouTube secrets, see SETUP.md). Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.setup.outputs.ready == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.setup.outputs.ready == 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Install ffmpeg
+        if: steps.setup.outputs.ready == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
       - name: Install Python deps
+        if: steps.setup.outputs.ready == 'true'
         run: pip install -r requirements.txt
 
       - name: Cache voice model
+        if: steps.setup.outputs.ready == 'true'
         uses: actions/cache@v4
         with:
           path: models
           key: kokoro-v1.0
 
       - name: Produce
+        if: steps.setup.outputs.ready == 'true'
         id: produce
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -63,7 +83,7 @@ jobs:
           echo "out_dir=$(ls -d out/*/ | tail -1)" >> "$GITHUB_OUTPUT"
 
       - name: Save history
-        if: success()
+        if: steps.setup.outputs.ready == 'true' && (success())
         run: |
           git config user.name "video-bot"
           git config user.email "video-bot@users.noreply.github.com"
@@ -72,7 +92,7 @@ jobs:
           git push
 
       - name: Notify (opens an issue, GitHub emails you)
-        if: success()
+        if: steps.setup.outputs.ready == 'true' && (success())
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -90,7 +110,7 @@ jobs:
           gh issue create --title "Ready to publish: $TITLE" --body "$BODY"
 
       - name: Keep run files for debugging
-        if: always()
+        if: steps.setup.outputs.ready == 'true' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: run-${{ github.run_id }}
@@ -103,7 +123,7 @@ jobs:
             out/*/thumbnail.jpg
 
       - name: Keep the video when not uploaded
-        if: success() && github.event_name == 'workflow_dispatch' && inputs.upload != true
+        if: steps.setup.outputs.ready == 'true' && (success() && github.event_name == 'workflow_dispatch' && inputs.upload != true)
         uses: actions/upload-artifact@v4
         with:
           name: video-${{ github.run_id }}
