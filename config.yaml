@@ -38,7 +38,7 @@ writing:
 
 tts:
   engine: kokoro
-  voice: "am_michael"            # or a blend: "am_michael*0.6+am_onyx*0.4". Alternatives: am_onyx, am_fenrir, bm_george
+  voice: "am_michael*0.6+am_onyx*0.4"   # blend of two Kokoro voices. Alternatives: am_michael, am_onyx, am_fenrir
   speed: 0.88
   lead_in: 0.8                   # seconds of silence before the first word
   pause_between_sentences: 0.32
