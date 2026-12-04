@@ -3,7 +3,7 @@
 channel:
   name: "Dharma Path"            # placeholder, change to your channel name
   language: "en"
-  target_words: [1350, 1600]     # ~10.5-12 min incl. quotes and pauses (measured: 2269 words = 16.1 min)
+  target_words: [1200, 1400]     # ~10.5-12 min incl. quotes and pauses (measured: 1571 words = 13.6 min, 2269 = 16.1)
   audience: >
     Young men and women (18-35) who watch philosophy, history and mindset
     essays (Stoicism, Nietzsche, Machiavelli) and want depth rather than

@@ -27,6 +27,38 @@ log = logging.getLogger(__name__)
 _REPO = os.environ.get("GITHUB_REPOSITORY")
 UA = {"User-Agent": "DharmaPipeline/1.1 (" + (f"https://github.com/{_REPO}" if _REPO else "personal non-commercial video project") + ") python-requests"}
 OK_LICENSES = ("public domain", "pd", "cc0", "cc by", "cc-by")
+# words that make a Commons full-text search too narrow (all terms must match)
+_FILLER = {"painting", "paintings", "oil", "film", "footage", "photo", "photograph", "photography", "image",
+           "of", "the", "a", "an", "in", "on", "at", "with", "and", "by", "depicting", "showing", "scene", "art",
+           "artwork", "style", "classical", "dark", "dramatic", "chiaroscuro", "black", "white", "old", "vintage"}
+
+
+def _lic_ok(lic: str) -> bool:
+    """Public domain, CC0 or plain CC BY only: share-alike would bind the whole video,
+    NC blocks monetisation, ND forbids montage."""
+    lic = lic.lower().strip()
+    return lic.startswith(OK_LICENSES) and not re.search(r"\b(sa|nc|nd)\b", lic)
+
+
+def _variants(q: str) -> list[str]:
+    """The query as written, then shorter versions: an exact-work query like
+    'Raja Ravi Varma Siddhartha leaving the palace' often has no hit, 'Raja Ravi Varma Siddhartha' has."""
+    words = q.split()
+    content = [w for w in words if w.lower().strip(",.") not in _FILLER]
+    out = [q, " ".join(content), " ".join(content[:3]), " ".join(content[:2])]
+    seen, res = set(), []
+    for v in out:
+        v = v.strip()
+        if v and v.lower() not in seen and (len(v.split()) >= 2 or v == q):
+            seen.add(v.lower())
+            res.append(v)
+    return res
+
+
+def _work_key(title: str) -> str:
+    """Same painting uploaded twice ('...Sea of fog.jpg' / '...sea of Fog.jpeg') counts once."""
+    t = re.sub(r"\.(jpe?g|png|tiff?|webm|ogv|ogg)$", "", title.removeprefix("File:").lower())
+    return re.sub(r"[^a-z]", "", t)[:40]
 
 
 class Fetcher:
@@ -39,6 +71,9 @@ class Fetcher:
         self._commons_last = 0.0
         self._commons_cache: dict[str, list] = {}
         self._commons_off_until = 0.0
+        self.works: set[str] = set()
+        self.stats: dict[str, list[int]] = {}  # kind -> [hits, misses]
+        self.misses: list[str] = []
 
     def fetch(self, shot: dict, seconds: float) -> dict:
         """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
@@ -56,13 +91,20 @@ class Fetcher:
         for kind, query in order:
             if not query:
                 continue
+            queries = _variants(query) if kind in ("art", "film") else [query]
             for prov in self._providers(kind):
-                try:
-                    got = getattr(self, f"_{prov}")({**shot, "commons": query, "stock": query}, seconds)
-                    if got:
-                        return got
-                except Exception as e:  # provider down, quota, bad result: just try the next
-                    log.warning("%s failed for %r: %s", prov, query, str(e)[:200])
+                for qv in queries:
+                    try:
+                        got = getattr(self, f"_{prov}")({**shot, "commons": qv, "stock": qv}, seconds)
+                        if got:
+                            self.stats.setdefault(kind, [0, 0])[0] += 1
+                            return got
+                    except Exception as e:  # provider down, quota, bad result: just try the next
+                        log.warning("%s failed for %r: %s", prov, qv, str(e)[:200])
+                        break
+            self.stats.setdefault(kind, [0, 0])[1] += 1
+            if kind in ("art", "film"):
+                self.misses.append(f"{kind}: {query}")
         return self._placeholder(shot, seconds)
 
     def _providers(self, kind):
@@ -85,10 +127,11 @@ class Fetcher:
                 continue
             meta = ii.get("extmetadata", {})
             lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
-            if not lic.startswith(OK_LICENSES):
+            if not _lic_ok(lic) or _work_key(p["title"]) in self.works:
                 continue
             path = self._download(url, ".jpg")
             self.used.add(url)
+            self.works.add(_work_key(p["title"]))
             artist = _strip_html(meta.get("Artist", {}).get("value", "unknown"))
             self.credits.append(f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons")
             return {"kind": "image", "path": str(path), "source": "commons", "query": q,
@@ -110,7 +153,7 @@ class Fetcher:
                 continue
             meta = ii.get("extmetadata", {})
             lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
-            if not lic.startswith(OK_LICENSES):
+            if not _lic_ok(lic):
                 continue
             # skip opening titles and end cards: start somewhere in the middle 80%
             ss = random.uniform(dur * 0.1, max(dur * 0.1, dur * 0.9 - seconds - 2)) if dur else 0
@@ -229,7 +272,7 @@ class Fetcher:
                 meta = ii.get("extmetadata", {})
                 lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
                 dur = float(ii.get("duration") or 0)
-                if not ii.get("url") or not lic.startswith(OK_LICENSES) or re.search(r"\b(sa|nc|nd)\b", lic):
+                if not ii.get("url") or not _lic_ok(lic):
                     continue
                 if dur and dur < min_seconds:
                     continue

@@ -191,6 +191,9 @@ def main():
             for s in j["shots"]:
                 sources[s["source"]] = sources.get(s["source"], 0) + 1
         log.info("assets by source: %s, music: %s", sources, (music or {}).get("credit") or (music or {}).get("path"))
+        log.info("asset hits/misses per planned kind: %s", fetch.stats)
+        for m in fetch.misses[:40]:
+            log.info("asset miss: %s", m)
     jobs = st["jobs"]
     mark("fetch_assets")
 
