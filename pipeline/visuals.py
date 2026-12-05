@@ -89,6 +89,7 @@ class Fetcher:
         self.ai_count = 0
         self.pool: list[dict] = []  # images already in this video, last resort when nothing is found
         self._ai_off = False
+        self._ai_errors = 0
 
     def fetch(self, shot: dict, seconds: float) -> dict:
         """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
@@ -142,8 +143,7 @@ class Fetcher:
             return None
         prompt = f"{q}. {look(self.cfg).get('style', '')}".strip()
         model = ac.get("model", "@cf/black-forest-labs/flux-1-schnell")
-        body = {"prompt": prompt[:2000], "steps": int(ac.get("steps", 4)),
-                "seed": int(hashlib.md5(prompt.encode()).hexdigest()[:7], 16)}
+        body = {"prompt": prompt[:2000], "steps": int(ac.get("steps", 4))}  # FLUX.1 schnell takes no seed
         url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{model}"
         for attempt in range(3):
             r = requests.post(url, json=body, headers={"Authorization": f"Bearer {tok}"}, timeout=120)
@@ -158,7 +158,11 @@ class Fetcher:
                 self._ai_off = True  # bad token or daily allocation gone: Commons for the rest
                 log.warning("ai images off for this run: HTTP %s %s", r.status_code, r.text[:300])
                 return None
-            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            self._ai_errors += 1
+            if self._ai_errors >= 4 and not self.ai_count:  # the same error every time: stop wasting the run
+                self._ai_off = True
+                log.warning("ai images off for this run after %d errors", self._ai_errors)
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         if r.headers.get("content-type", "").startswith("image/"):
             data = r.content
         else:
