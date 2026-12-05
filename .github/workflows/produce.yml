@@ -16,6 +16,11 @@ on:
         description: "Upload to YouTube (only if YouTube secrets are set)"
         type: boolean
         default: true
+      look:
+        description: "Visual look for this run (empty = config.yaml)"
+        type: choice
+        options: ["", "oil", "graphic_novel"]
+        default: ""
 
 permissions:
   contents: write   # commit data/history.json
@@ -72,6 +77,13 @@ jobs:
           path: models
           key: kokoro-v1.0
 
+      - name: Cache depth model
+        if: steps.setup.outputs.ready == 'true'
+        uses: actions/cache@v4
+        with:
+          path: models/depth
+          key: depth-anything-v2-small-onnx
+
       - name: Produce
         id: produce
         if: steps.setup.outputs.ready == 'true'
@@ -84,6 +96,7 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          LOOK: ${{ inputs.look }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}

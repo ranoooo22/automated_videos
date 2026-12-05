@@ -7,8 +7,8 @@ How pictures are chosen (this matters more than anything):
   described (isolation, pride, grief, fate, temptation, surrender), not a 1:1
   illustration. Only when a named person or scene of the case study is spoken
   about, show that person or scene.
-- Sources and their share:
-  * "ai" (about 55%): a NEW oil painting generated for exactly this moment.
+- Sources and their share in THIS video: {shares}. Details:
+  * "ai": a NEW picture generated for exactly this moment, in the channel's look.
     Use it for the case study itself: the named people, places and scenes
     (Siddhartha leaving the palace at night, Draupadi in the dice hall,
     Ashoka on the battlefield of Kalinga) and for strong metaphors.
@@ -18,8 +18,8 @@ How pictures are chosen (this matters more than anything):
     faces look fake up close: figures seen from behind, in silhouette, small
     in a large space, or faces turned away or in deep shadow; never close-ups
     of hands; never text, letters or signs; one clear subject per picture.
-    The painting style is added automatically, do not describe it.
-  * "art" (about 30%): a real public-domain artwork on Wikimedia Commons,
+    The drawing or painting style is added automatically, do not describe it.
+  * "art": a real public-domain artwork on Wikimedia Commons,
     mostly as metaphor. Indian art first: Raja Ravi Varma, Mughal, Rajput,
     Pahari and Kangra miniatures, Daniell aquatints, temple sculpture,
     19th-century photographs of India. Western masters too: Caspar David
@@ -31,7 +31,7 @@ How pictures are chosen (this matters more than anything):
     concrete motif that old films really show: "Ganges Benares bathing
     ghats", "Indian temple procession", "ocean waves", "funeral pyre".
     Never use film for a person or a story scene.
-  * The remaining ~15%: more "ai" or "art", whichever fits. There is NO stock
+  * There is NO stock
     footage on this channel: no modern video, no generic clips.
 - Never the same picture idea twice in a row.
 - Every shot also has "art": a Commons artwork query to use if the main

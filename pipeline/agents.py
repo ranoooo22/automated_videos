@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .corpus import MARKER, Corpus
 from .llm import LLM
+from .visuals import look
 
 log = logging.getLogger(__name__)
 PROMPTS = Path(__file__).parent / "prompts"
@@ -243,7 +244,7 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
         try:
             out = llm.json(
                 "You are a visual editor for documentary-style video essays.",
-                _p("visuals", hint=cfg["visuals"]["commons_categories_hint"],
+                _p("visuals", hint=cfg["visuals"]["commons_categories_hint"], shares=look(cfg).get("shares", "ai about 55%, art about 30%"),
                    shots_hint="the given number of", paragraphs=context + "\n".join(part)),
                 temperature=0.6,
             )

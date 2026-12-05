@@ -52,11 +52,25 @@ visuals:
     model: "@cf/black-forest-labs/flux-1-schnell"   # Apache 2.0
     steps: 4                     # 1-8; more = finer but uses the free allocation faster
     max_per_video: 80
-    style: >
-      Oil painting in the manner of a 19th-century academic history painting,
-      museum masterpiece, dramatic chiaroscuro, single warm light source, deep
-      shadows, muted palette of ochre, umber, sepia and dull gold, visible brushstrokes,
-      fine craquelure, solemn melancholic mood, no text, no frame, no signature
+    look: oil                    # oil | graphic_novel   (workflow input "look" overrides it per run)
+    looks:
+      oil:
+        style: >
+          Oil painting in the manner of a 19th-century academic history painting,
+          museum masterpiece, dramatic chiaroscuro, single warm light source, deep
+          shadows, muted palette of ochre, umber, sepia and dull gold, visible brushstrokes,
+          fine craquelure, solemn melancholic mood, no text, no frame, no signature
+        shares: "ai about 55%, art about 30%"   # how the picture editor splits generated and real works
+      graphic_novel:
+        style: >
+          Mature graphic novel illustration, bold confident ink linework with
+          cross-hatching, dramatic cinematic lighting with deep black shadows, limited
+          earthy palette of ochre, burnt sienna, deep indigo and muted gold, subtle
+          paper texture, painterly colouring, epic wide composition, serious adult tone,
+          no text, no speech bubbles, no panels, no border, no signature
+        shares: "ai about 90%, art at most 1 shot in 12 (a real artwork breaks the drawn look), no film at all"
+  parallax: true                 # 2.5D camera move from a depth map (Depth Anything V2 Small, CPU)
+  dust: true                     # a few drifting dust motes over still pictures
   seconds_per_shot: [6, 11]
   resolution: [1920, 1080]
   fps: 25

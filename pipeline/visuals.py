@@ -37,6 +37,14 @@ _FILLER = {"painting", "paintings", "oil", "film", "footage", "photo", "photogra
            "artwork", "style", "classical", "dark", "dramatic", "chiaroscuro", "black", "white", "old", "vintage"}
 
 
+def look(cfg: dict) -> dict:
+    """The active visual look (oil | graphic_novel ...): env LOOK beats config."""
+    ac = cfg["visuals"].get("ai") or {}
+    name = os.environ.get("LOOK") or ac.get("look", "oil")
+    looks = ac.get("looks") or {}
+    return looks.get(name) or looks.get("oil") or {"style": ac.get("style", "")}
+
+
 def _lic_ok(lic: str) -> bool:
     """Public domain, CC0 or plain CC BY only: share-alike would bind the whole video,
     NC blocks monetisation, ND forbids montage."""
@@ -132,7 +140,7 @@ class Fetcher:
         q = shot.get("commons")
         if not (acc and tok and q) or self._ai_off or self.ai_count >= ac.get("max_per_video", 80):
             return None
-        prompt = f"{q}. {ac.get('style', '')}".strip()
+        prompt = f"{q}. {look(self.cfg).get('style', '')}".strip()
         model = ac.get("model", "@cf/black-forest-labs/flux-1-schnell")
         body = {"prompt": prompt[:2000], "steps": int(ac.get("steps", 4)),
                 "seed": int(hashlib.md5(prompt.encode()).hexdigest()[:7], 16)}

@@ -155,6 +155,7 @@ def main():
     # 9. fetch assets, build one render job per paragraph with exact frame boundaries
     if "jobs" not in st:
         fetch = Fetcher(cfg, out)
+        log.info("look: %s", os.environ.get("LOOK") or (cfg["visuals"].get("ai") or {}).get("look", "oil"))
         lo, hi = cfg["visuals"]["seconds_per_shot"]
         tr = cfg["writing"]["quote_translation"]
         bounds = [s for s, _ in timings] + [total]
@@ -183,6 +184,21 @@ def main():
                 busy_until = _overlays(job, p, sentences[i], seg_start, bounds[i + 1], chapter_at.get(i), busy_until)
             jobs.append(job)
             frame_pos += seg_frames
+        if cfg["visuals"].get("parallax"):
+            from pipeline import depth
+            t0, done = time.time(), {}
+            for j in jobs:
+                if j.get("quote"):
+                    continue
+                for sh in j["shots"]:
+                    if sh["kind"] == "image" and sh.get("aspect", 0) >= 1.42 and sh.get("source") != "placeholder":
+                        if sh["path"] not in done:
+                            done[sh["path"]] = depth.estimate(sh["path"], out / "assets")
+                        if done[sh["path"]]:
+                            sh["depth"] = done[sh["path"]]
+            log.info("depth maps: %d of %d pictures in %.0fs", sum(1 for v in done.values() if v), len(done), time.time() - t0)
+        for j in jobs:
+            j["dust"] = bool(cfg["visuals"].get("dust"))
         st["credits"] = fetch.credits
         music = None
         if cfg["audio"].get("music_dir"):

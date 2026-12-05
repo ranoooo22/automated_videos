@@ -115,6 +115,69 @@ def image_frames(path: str, n: int, darken=False, force_full=False):
         yield fr if full else _on_black(fr)
 
 
+def parallax_frames(path: str, depth_path: str, n: int, strength: float = 1.0):
+    """2.5D camera move: near parts of the picture (depth map, 255 = near) move more than far ones.
+    Push-in or lateral drift, chosen at random. Needs OpenCV for fast remapping."""
+    import cv2
+    src = Image.open(path).convert("RGB")
+    s = max(W / src.width, H / src.height) * 1.16
+    sw, sh = round(src.width * s), round(src.height * s)
+    img = np.asarray(src.resize((sw, sh), Image.LANCZOS))
+    dep = np.asarray(Image.open(depth_path).convert("L").resize((sw, sh), Image.BILINEAR), np.float32) / 255
+    X, Y = np.meshgrid(np.arange(W, dtype=np.float32) - W / 2, np.arange(H, dtype=np.float32) - H / 2)
+    cx, cy = sw / 2, sh / 2
+    move = random.choice(["push", "push", "push", "left", "right"])  # push-in tears least at depth edges
+    margin_x, margin_y = (sw - W) / 2, (sh - H) / 2
+    for i in range(n):
+        t = i / max(1, n - 1)
+        e = t * t * (3 - 2 * t) * 0.5 + t * 0.5
+        if move == "push":
+            z = 1.0 + 0.08 * e
+            bx, by = cx + X / z, cy + Y / z
+            d = cv2.remap(dep, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            k = 1.0 + 0.08 * strength * e * (d - 0.35)   # near parts grow faster than the background
+            mx, my = cx + X / (z * k), cy + Y / (z * k)
+        else:
+            amp = {"left": (1, 0), "right": (-1, 0), "rise": (0, 1)}[move]
+            px, py = amp[0] * margin_x * 0.7 * (2 * e - 1), amp[1] * margin_y * 0.7 * (2 * e - 1)
+            bx, by = cx + X / 1.02, cy + Y / 1.02
+            d = cv2.remap(dep, bx, by, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            f = 1.0 + 0.3 * strength * (d - 0.5)             # foreground a bit faster than the background
+            mx, my = bx + px * f, by + py * f
+        yield cv2.remap(img, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+
+
+class Dust:
+    """A few slow, warm dust motes drifting through the light: the picture never stands completely still."""
+
+    def __init__(self, seed: int, count: int = 34):
+        rng = np.random.default_rng(seed)
+        self.p = np.column_stack([rng.uniform(0, W, count), rng.uniform(0, H, count)])
+        self.v = np.column_stack([rng.uniform(-0.35, 0.35, count), rng.uniform(-0.6, -0.1, count)])
+        self.r = rng.integers(1, 4, count)
+        self.a = rng.uniform(0.25, 0.75, count)
+        self.ph = rng.uniform(0, 6.28, count)
+        self.k = {}
+        for r in range(1, 4):
+            yy, xx = np.mgrid[-3 * r:3 * r + 1, -3 * r:3 * r + 1]
+            self.k[r] = np.exp(-(xx ** 2 + yy ** 2) / (2 * r * r)).astype(np.float32)[..., None] * np.array([255, 225, 170], np.float32)
+
+    def apply(self, out: np.ndarray, i: int) -> np.ndarray:
+        """In place on a writable uint8 frame; only the small patches are touched."""
+        for j in range(len(self.p)):
+            x = (self.p[j, 0] + self.v[j, 0] * i) % W
+            y = (self.p[j, 1] + self.v[j, 1] * i) % H
+            k = self.k[self.r[j]]
+            h = k.shape[0] // 2
+            x0, y0 = int(x) - h, int(y) - h
+            if x0 < 0 or y0 < 0 or x0 + k.shape[1] > W or y0 + k.shape[0] > H:
+                continue
+            a = self.a[j] * (0.6 + 0.4 * np.sin(self.ph[j] + i * 0.07)) * 0.55
+            reg = out[y0:y0 + k.shape[0], x0:x0 + k.shape[1]]
+            reg[:] = np.clip(reg + k * a, 0, 255).astype(np.uint8)
+        return out
+
+
 def _probe_duration(path: str) -> float:
     try:
         r = _run(["ffprobe", "-v", "error", "-user_agent", UA, "-show_entries", "format=duration",
@@ -179,6 +242,11 @@ def shot_frames(shot: dict, n: int, quote=False):
     try:
         if shot["kind"] == "video":
             yield from video_frames(shot["path"], n, shot.get("aspect", 16 / 9), shot.get("archival", False), shot.get("ss", 0))
+        elif shot.get("depth") and not quote and shot.get("aspect", 0) >= FULL_BLEED_MIN:
+            try:
+                yield from parallax_frames(shot["path"], shot["depth"], n)
+            except ImportError:
+                yield from image_frames(shot["path"], n)
         else:
             yield from image_frames(shot["path"], n, darken=quote, force_full=quote)
     except Exception as e:  # a broken asset must not kill the whole video
@@ -338,6 +406,7 @@ def render_segment(job: dict) -> str:
     if job.get("quote"):
         q = job["quote"]
         quote = QuoteReveal(q["text"], q["ref"], q.get("word_times") or [])
+    dust = Dust(abs(hash(job["out"])) % 2**31) if job.get("dust") and not quote else None
     kws = []
     for k in job.get("keywords", []):
         f0, t, style = k[0], k[1], (k[2] if len(k) > 2 else "kw")
@@ -367,6 +436,8 @@ def render_segment(job: dict) -> str:
                         if style == "chapter":  # dim the picture behind a chapter card
                             fr = (fr.astype(np.float32) * (1 - 0.55 * a)).astype(np.uint8)
                         _blend_patch(fr, patch, x, y, a)
+                if dust is not None and shot["kind"] == "image":
+                    dust.apply(fr, idx)
                 if quote:
                     quote.apply(fr, idx / FPS)
                 enc.stdin.write(fr.tobytes())
