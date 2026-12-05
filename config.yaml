@@ -68,7 +68,8 @@ visuals:
           earthy palette of ochre, burnt sienna, deep indigo and muted gold, subtle
           paper texture, painterly colouring, epic wide composition, serious adult tone,
           no text, no speech bubbles, no panels, no border, no signature
-        shares: "ai about 90%, art at most 1 shot in 12 (a real artwork breaks the drawn look), no film at all"
+        shares: "ai 100%: every shot is a generated drawing, no real artworks, no film"
+        sources: ["ai"]          # enforced in code: other shots are redrawn by the AI (real works stay only as fallback)
   parallax: true                 # 2.5D camera move from a depth map (Depth Anything V2 Small, CPU)
   dust: true                     # a few drifting dust motes over still pictures
   seconds_per_shot: [6, 11]

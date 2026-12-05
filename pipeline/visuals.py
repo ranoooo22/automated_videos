@@ -98,6 +98,9 @@ class Fetcher:
         q = shot.get("query") or shot.get("commons") or shot.get("stock")
         art_q = shot.get("art") or shot.get("commons") or (q if src == "art" else None)
         ai_q = f"{shot['idea']}, {q}" if shot.get("idea") and src != "ai" else q
+        allowed = look(self.cfg).get("sources")
+        if allowed and src not in allowed:  # e.g. graphic novel: a real painting or old film breaks the drawn look
+            src, q = "ai", ai_q
         # no stock footage: paintings (generated or real) and, rarely, archival film only
         if src == "film":
             order = [("film", q), ("art", art_q), ("ai", ai_q)]
@@ -345,6 +348,9 @@ class Fetcher:
                 dur = float(ii.get("duration") or 0)
                 if not ii.get("url") or not _lic_ok(lic):
                     continue
+                if re.search(r"backing|bass(es)?\b|stem|karaoke|minus.?one|accompan|metronome|ringtone|excerpt|sample|part \d|track \d",
+                             p["title"].lower()):
+                    continue  # a single orchestra part or a backing track is not a piece of music
                 if dur and dur < min_seconds:
                     continue
                 if (ii.get("size") or 0) > 120e6:
