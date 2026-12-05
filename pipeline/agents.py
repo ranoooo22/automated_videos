@@ -256,16 +256,24 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
             except (KeyError, ValueError, TypeError):
                 continue
     story = (idea or {}).get("story", "Indian miniature painting").split("(")[0].strip()
-    generic = [{"source": "art", "query": f"{story} painting", "stock": "oil lamp flame dark"},
+    generic = [{"source": "ai", "query": f"{story}, a lone figure seen from behind in a vast dim hall", "art": f"{story} painting", "stock": "oil lamp flame dark"},
                {"source": "stock", "query": "smoke dark slow", "stock": "candle flame dark"}]
     plan = []
     for i, s in enumerate(segments):
         p = by_idx.get(i) or {}
         shots = p.get("shots") or generic
-        kw = p.get("keyword") if s["type"] == "narration" else None
-        if kw and kw.lower() not in _unpause(s["text"]).lower():
-            kw = None  # must be spoken in this paragraph, otherwise it cannot be synced
-        plan.append({"paragraph": i, "keyword": kw, "shots": shots})
+        said = _unpause(s["text"]).lower() if s["type"] == "narration" else ""
+
+        def spoken(t):  # on-screen text must be spoken in this paragraph, otherwise it cannot be synced
+            return isinstance(t, str) and t.strip() and t.lower().strip(" .,;:!?") in said
+
+        kws = p.get("keywords") or ([p["keyword"]] if p.get("keyword") else [])
+        kws = [k for k in kws if spoken(k) and len(k.split()) <= 4][:3]
+        line = p.get("line") if spoken(p.get("line")) and len(str(p.get("line")).split()) <= 12 else None
+        label = p.get("label") if isinstance(p.get("label"), dict) else None
+        if label and not (label.get("text") and spoken(label.get("at"))):
+            label = None
+        plan.append({"paragraph": i, "keywords": kws, "line": line, "label": label, "shots": shots})
     return plan
 
 

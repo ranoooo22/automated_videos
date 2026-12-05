@@ -223,6 +223,67 @@ def keyword_patch(text: str) -> tuple[np.ndarray, int, int]:
     return np.asarray(out), (W - w) // 2, (H - h) // 2
 
 
+def _font(path: str, size: int, weight: int | None = None):
+    f = ImageFont.truetype(path, size)
+    if weight and hasattr(f, "set_variation_by_axes"):
+        try:
+            f.set_variation_by_axes([weight])
+        except Exception:
+            pass
+    return f
+
+
+def _text_patch(rows: list[tuple[str, object, tuple]], align="center", pad=40, band=0) -> np.ndarray:
+    """rows: (text, font, rgb). Soft shadow; band > 0 adds a dark translucent plate behind."""
+    d = ImageDraw.Draw(Image.new("L", (1, 1)))
+    sizes = [(d.textlength(t, font=f), int(f.size * 1.22)) for t, f, _ in rows]
+    w = int(max(sw for sw, _ in sizes)) + 2 * pad
+    h = sum(lh for _, lh in sizes) + 2 * pad
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    if band:
+        ImageDraw.Draw(img).rounded_rectangle((0, 0, w - 1, h - 1), radius=18, fill=(8, 5, 2, band))
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ds = ImageDraw.Draw(sh)
+    txt = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dt = ImageDraw.Draw(txt)
+    y = pad
+    for (t, f, col), (sw, lh) in zip(rows, sizes):
+        x = (w - sw) / 2 if align == "center" else pad
+        ds.text((x, y), t, font=f, fill=(0, 0, 0, 210))
+        dt.text((x, y), t, font=f, fill=(*col, 255))
+        y += lh
+    img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(9)))
+    return np.asarray(Image.alpha_composite(img, txt))
+
+
+def overlay_patch(text: str, style: str = "kw") -> tuple[np.ndarray, int, int, int]:
+    """(patch, x, y, frames on screen) for one piece of on-screen text.
+    kw: big gold keyword, centre. line: a spoken punchline in serif, lower third.
+    label: name / place / date, bottom left. chapter: chapter title card, centre."""
+    if style == "kw":
+        patch, x, y = keyword_patch(text)
+        return patch, x, y, int(2.6 * FPS)
+    if style == "line":
+        size = 66 if len(text) < 40 else 54
+        rows = [(l, _font(FONT_SERIF, size, 500), (244, 234, 214)) for l in textwrap.wrap(text, 38)]
+        patch = _text_patch(rows, band=110, pad=34)
+        return patch, (W - patch.shape[1]) // 2, int(H * 0.70) - patch.shape[0] // 2, int(3.8 * FPS)
+    if style == "label":
+        name, _, sub = text.partition("|")
+        rows = [(name.strip().upper(), _font(FONT_TITLE, 54, 700), (240, 200, 110))]
+        if sub.strip():
+            rows.append((sub.strip(), _font(FONT_SERIF, 40, 400), (230, 220, 200)))
+        patch = _text_patch(rows, align="left", pad=26)
+        return patch, 96, H - 120 - patch.shape[0], int(4.5 * FPS)
+    if style == "chapter":
+        num, _, title = text.partition("|")
+        rows = [(num.strip().upper(), _font(FONT_TITLE, 48, 600), (200, 170, 110)),
+                (title.strip().upper(), _font(FONT_TITLE, 92 if len(title) < 22 else 70, 900), (242, 214, 160))]
+        patch = _text_patch(rows, pad=50)
+        return patch, (W - patch.shape[1]) // 2, (H - patch.shape[0]) // 2, int(3.6 * FPS)
+    raise ValueError(style)
+
+
 class QuoteReveal:
     """A verse that appears word by word while it is read, with its source bottom right."""
 
@@ -277,8 +338,13 @@ def render_segment(job: dict) -> str:
     if job.get("quote"):
         q = job["quote"]
         quote = QuoteReveal(q["text"], q["ref"], q.get("word_times") or [])
-    kws = [(int(f), keyword_patch(t)) for f, t in job.get("keywords", [])]
-    kw_len = int(2.6 * FPS)
+    kws = []
+    for k in job.get("keywords", []):
+        f0, t, style = k[0], k[1], (k[2] if len(k) > 2 else "kw")
+        try:
+            kws.append((int(f0), style, overlay_patch(t, style)))
+        except Exception as e:
+            log.warning("text overlay %r failed: %s", t, e)
     shots, idx, tail = job["shots"], 0, []
     try:
         for si, shot in enumerate(shots):
@@ -294,10 +360,12 @@ def render_segment(job: dict) -> str:
                     fr = (tail[j].astype(np.float32) * (1 - a) + fr.astype(np.float32) * a).astype(np.uint8)
                 else:
                     fr = np.array(fr)  # writable copy for overlays
-                for f0, (patch, x, y) in kws:
-                    if f0 <= idx < f0 + kw_len:
+                for f0, style, (patch, x, y, dur) in kws:
+                    if f0 <= idx < f0 + dur:
                         k = idx - f0
-                        a = min(1.0, k / 6, (kw_len - k) / 8)
+                        a = min(1.0, k / 6, (dur - k) / 8)
+                        if style == "chapter":  # dim the picture behind a chapter card
+                            fr = (fr.astype(np.float32) * (1 - 0.55 * a)).astype(np.uint8)
                         _blend_patch(fr, patch, x, y, a)
                 if quote:
                     quote.apply(fr, idx / FPS)

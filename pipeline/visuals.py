@@ -1,6 +1,8 @@
 """Fetch one asset (image or video clip) per planned shot.
 
 Providers, tried in the order set in config (the shot's "prefer" goes first):
+- ai: generated oil painting, Cloudflare Workers AI FLUX.1 schnell (free daily
+  allocation; CF_ACCOUNT_ID + CF_API_TOKEN), Apache 2.0, so the output may be monetised
 - commons: Wikimedia Commons, public-domain / CC paintings and photos (no key)
 - pexels:  stock video (free key: PEXELS_API_KEY)
 - pixabay: stock video (free key: PIXABAY_API_KEY)
@@ -8,7 +10,9 @@ Providers, tried in the order set in config (the shot's "prefer" goes first):
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import logging
 import os
 import random
@@ -74,6 +78,8 @@ class Fetcher:
         self.works: set[str] = set()
         self.stats: dict[str, list[int]] = {}  # kind -> [hits, misses]
         self.misses: list[str] = []
+        self.ai_count = 0
+        self._ai_off = False
 
     def fetch(self, shot: dict, seconds: float) -> dict:
         """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
@@ -82,8 +88,10 @@ class Fetcher:
         q = shot.get("query") or (shot.get("commons") if src == "art" else shot.get("stock"))
         art_q = q if src == "art" else shot.get("commons") or shot.get("art")
         stock_q = shot.get("stock") or (q if src == "stock" else None)
-        if src == "film":
-            order = [("film", q), ("stock", stock_q), ("art", art_q)]
+        if src == "ai":
+            order = [("ai", q), ("art", shot.get("art")), ("stock", stock_q)]
+        elif src == "film":
+            order = [("film", q), ("art", shot.get("art")), ("stock", stock_q)]
         elif src == "art":
             order = [("art", q), ("stock", stock_q)]
         else:
@@ -91,7 +99,8 @@ class Fetcher:
         for kind, query in order:
             if not query:
                 continue
-            queries = _variants(query) if kind in ("art", "film") else [query]
+            # art: shorten step by step; film: at most one step, shorter film queries hit random movies
+            queries = _variants(query) if kind == "art" else _variants(query)[:2] if kind == "film" else [query]
             for prov in self._providers(kind):
                 for qv in queries:
                     try:
@@ -103,14 +112,55 @@ class Fetcher:
                         log.warning("%s failed for %r: %s", prov, qv, str(e)[:200])
                         break
             self.stats.setdefault(kind, [0, 0])[1] += 1
-            if kind in ("art", "film"):
+            if kind in ("ai", "art", "film"):
                 self.misses.append(f"{kind}: {query}")
         return self._placeholder(shot, seconds)
 
     def _providers(self, kind):
         enabled = self.cfg["visuals"]["providers"]
-        want = {"art": ["commons"], "film": ["commons_film"], "stock": ["pexels", "pixabay"]}[kind]
+        want = {"ai": ["ai"], "art": ["commons"], "film": ["commons_film"], "stock": ["pexels", "pixabay"]}[kind]
         return [p for p in want if p in enabled or (p == "commons_film" and "commons" in enabled)]
+
+    # ------------------------------------------------------------ ai paintings
+    def _ai(self, shot, seconds):
+        acc, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
+        ac = self.cfg["visuals"].get("ai") or {}
+        q = shot.get("commons")
+        if not (acc and tok and q) or self._ai_off or self.ai_count >= ac.get("max_per_video", 80):
+            return None
+        prompt = f"{q}. {ac.get('style', '')}".strip()
+        model = ac.get("model", "@cf/black-forest-labs/flux-1-schnell")
+        body = {"prompt": prompt[:2000], "steps": int(ac.get("steps", 4)),
+                "seed": int(hashlib.md5(prompt.encode()).hexdigest()[:7], 16)}
+        url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{model}"
+        for attempt in range(3):
+            r = requests.post(url, json=body, headers={"Authorization": f"Bearer {tok}"}, timeout=120)
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                if "allocation" in r.text or "quota" in r.text.lower():
+                    break  # daily free allocation used up: no point waiting
+                time.sleep(8 * (attempt + 1))
+                continue
+            break
+        if not r.ok:
+            if r.status_code in (401, 403, 429) or "allocation" in r.text:
+                self._ai_off = True  # bad token or daily allocation gone: Commons for the rest
+                log.warning("ai images off for this run: HTTP %s %s", r.status_code, r.text[:300])
+                return None
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        if r.headers.get("content-type", "").startswith("image/"):
+            data = r.content
+        else:
+            data = base64.b64decode(r.json()["result"]["image"])
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        # FLUX.1 schnell paints 1024x1024; keep a 16:10 band so it plays full screen
+        w, h = img.size
+        ch = min(h, round(w / 1.6))
+        y0 = (h - ch) // 2
+        img = img.crop((0, y0, w, y0 + ch))
+        path = self.dir / f"ai_{hashlib.md5(prompt.encode()).hexdigest()[:16]}.jpg"
+        img.save(path, quality=93)
+        self.ai_count += 1
+        return {"kind": "image", "path": str(path), "source": "ai", "query": q, "aspect": img.width / img.height}
 
     # ------------------------------------------------------------ providers
     def _commons(self, shot, seconds):
@@ -149,6 +199,13 @@ class Fetcher:
             dur = float(ii.get("duration") or 0)
             if not url or url in self.used or not (ii.get("mime") or "").startswith(("video/webm", "video/ogg")):
                 continue
+            if size > 150e6:
+                continue  # streaming big films over HTTP failed in the render step
+            words = {w for w in re.findall(r"[a-z]{4,}", q.lower()) if w not in _FILLER and w not in ("silent", "early", "cinema", "documentary")}
+            if words and not words & set(re.findall(r"[a-z]{4,}", p["title"].lower())):
+                continue  # 'India 1920s procession' must not turn into 'The Lost World (1925)'
+            if _work_key(p["title"]) in self.works:
+                continue
             if dur and dur < seconds + 4:
                 continue
             meta = ii.get("extmetadata", {})
@@ -157,11 +214,9 @@ class Fetcher:
                 continue
             # skip opening titles and end cards: start somewhere in the middle 80%
             ss = random.uniform(dur * 0.1, max(dur * 0.1, dur * 0.9 - seconds - 2)) if dur else 0
-            if size and size < 150e6:
-                path = str(self._download(url, "." + url.rsplit(".", 1)[-1]))
-            else:
-                path = url  # large film: ffmpeg seeks inside it over HTTP
+            path = str(self._download(url, "." + url.split("?")[0].rsplit(".", 1)[-1]))
             self.used.add(url)
+            self.works.add(_work_key(p["title"]))
             artist = _strip_html(meta.get("Artist", {}).get("value", "unknown"))
             self.credits.append(f"{p['title'].removeprefix('File:')} | {artist} | {meta.get('LicenseShortName', {}).get('value', '')} | Wikimedia Commons")
             return {"kind": "video", "path": path, "ss": round(ss, 2), "source": "commons_film", "query": q, "archival": True}
@@ -279,7 +334,7 @@ class Fetcher:
                 if (ii.get("size") or 0) > 120e6:
                     continue
                 try:
-                    path = self._download(ii["url"], "." + ii["url"].rsplit(".", 1)[-1])
+                    path = self._download(ii["url"], "." + ii["url"].split("?")[0].rsplit(".", 1)[-1])
                 except Exception as e:
                     log.warning("music download failed: %s", e)
                     continue

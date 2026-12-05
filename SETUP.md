@@ -67,13 +67,17 @@ Willst du das später ändern, gibt es das "YouTube API Services Audit"-Formular
 - Groq: https://console.groq.com/keys
 - Pexels: https://www.pexels.com/api/ → Konto → Key
 - Pixabay: https://pixabay.com/api/docs/ (Key steht nach Login auf der Seite)
+- Cloudflare (KI-Gemälde, gratis Tageskontingent): https://dash.cloudflare.com → Account anlegen.
+  Account ID steht auf der Übersicht (oder in der URL). Token: My Profile → API Tokens →
+  Create Token → Vorlage "Workers AI". Ohne diese zwei Secrets nimmt die Pipeline echte
+  Gemälde von Wikimedia Commons statt KI-Bildern.
 
 ## 4. GitHub-Repo
 
 1. Neues **öffentliches** Repo anlegen und diesen Code hineinpushen.
    (Öffentlich ist ok: Keys liegen nie im Code, nur in den Secrets.)
 2. Settings → Secrets and variables → Actions → "New repository secret", für jeden:
-   `GEMINI_API_KEY`, `GROQ_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`,
+   `GEMINI_API_KEY`, `GROQ_API_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`,
    `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`
 3. Settings → Actions → General → "Workflow permissions" → **Read and write permissions**.
 4. Repo → "Watch" → mindestens "Issues" aktivieren, damit die Mails ankommen.

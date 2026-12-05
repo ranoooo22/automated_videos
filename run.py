@@ -138,6 +138,20 @@ def main():
     plan = st["visual_plan"]
     mark("visual_plan")
 
+    # chapters + metadata before the render: chapter titles go on screen
+    chapters = _chapters(segments, timings)
+    if "metadata" not in st:
+        st["metadata"] = agents.metadata(llm, idea, segments, corpus, chapters)
+    md = st["metadata"]
+    labels = md.get("chapter_labels") or []
+    chapter_at = {}
+    if len(chapters) >= 3 and len(labels) >= len(chapters):
+        romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
+        for k, t in enumerate(chapters[1:], start=1):  # chapter I is the cold open: no card
+            i = next((i for i, (s0, _) in enumerate(timings) if abs(s0 - t) < 0.01), None)
+            if i is not None:
+                chapter_at[i] = f"{romans[k] if k < len(romans) else k + 1}|{labels[k]}"
+
     # 9. fetch assets, build one render job per paragraph with exact frame boundaries
     if "jobs" not in st:
         fetch = Fetcher(cfg, out)
@@ -145,7 +159,7 @@ def main():
         tr = cfg["writing"]["quote_translation"]
         bounds = [s for s, _ in timings] + [total]
         bounds[0] = 0.0  # first paragraph covers the lead-in silence
-        jobs, frame_pos, last_kw = [], 0, -999.0
+        jobs, frame_pos, busy_until = [], 0, -999.0
         for i, seg in enumerate(segments):
             seg_start = bounds[i]
             seg_frames = round(bounds[i + 1] * FPS) - frame_pos
@@ -154,7 +168,7 @@ def main():
             job = {"out": str(out / "shots" / f"{i:04d}.mp4"), "frames": seg_frames, "shots": [], "keywords": []}
             if seg["type"] == "quote":
                 v = corpus.get(seg["verse"])
-                asset = fetch.fetch(dict(shots[0], source="art"), seg_frames / FPS)
+                asset = fetch.fetch(dict(shots[0], source="ai" if shots[0].get("source") == "ai" else "art"), seg_frames / FPS)
                 if asset["kind"] != "image":  # quote cards need a still background
                     asset = fetch._placeholder(shots[0], 0)
                 job["shots"] = [{**asset, "frames": seg_frames}]
@@ -166,12 +180,7 @@ def main():
                 for j in range(len(edges) - 1):
                     asset = fetch.fetch(shots[j % len(shots)], (edges[j + 1] - edges[j]) / FPS)
                     job["shots"].append({**asset, "frames": edges[j + 1] - edges[j]})
-                kw = p.get("keyword")
-                if kw:
-                    t_kw = _keyword_time(sentences[i], kw)
-                    if t_kw is not None and t_kw - last_kw > 25:
-                        job["keywords"].append([max(0, round((t_kw - seg_start + 0.15) * FPS)), kw])
-                        last_kw = t_kw
+                busy_until = _overlays(job, p, sentences[i], seg_start, bounds[i + 1], chapter_at.get(i), busy_until)
             jobs.append(job)
             frame_pos += seg_frames
         st["credits"] = fetch.credits
@@ -209,14 +218,10 @@ def main():
     thumb = out / "thumbnail.jpg"
     if not thumb.exists():
         imgs = [s for j in jobs for s in j["shots"] if s["kind"] == "image"]
-        best = [s for s in imgs if s["source"] == "commons" and s.get("aspect", 1.7) >= 1.2] or [s for s in imgs if s["source"] == "commons"] or imgs
+        best = ([s for s in imgs if s["source"] in ("ai", "commons") and s.get("aspect", 1.7) >= 1.2]
+                or [s for s in imgs if s["source"] in ("ai", "commons")] or imgs)
         if best:
             thumbnail(best[0]["path"], idea.get("thumbnail_text", idea["title"]), thumb)
-    # 12. metadata
-    chapters = _chapters(segments, timings)
-    if "metadata" not in st:
-        st["metadata"] = agents.metadata(llm, idea, segments, corpus, chapters)
-    md = st["metadata"]
     mark("thumbnail_metadata")
     description = _description(md, chapters, st, corpus, cfg)
     (out / "description.txt").write_text(description)
@@ -266,8 +271,58 @@ def _cut_points(sents, start, end, n_shots, lo, hi):
     return sorted(cuts)
 
 
-def _keyword_time(sents, kw):
-    k = kw.lower()
+# seconds on screen per overlay style (must match render.overlay_patch)
+_OV_DUR = {"kw": 2.6, "line": 3.8, "label": 4.5, "chapter": 3.6}
+
+
+def _overlays(job, p, sents, seg_start, seg_end, chapter, busy_until):
+    """On-screen text for one paragraph: chapter card, name labels, punchline, keywords.
+    Centre-screen texts never overlap and keep a short gap; labels sit bottom left
+    and only avoid each other and chapter cards."""
+    cand = []
+    if chapter:
+        cand.append((seg_start + 0.2, chapter, "chapter"))
+    lab = p.get("label")
+    if lab:
+        t = _keyword_time(sents, lab["at"])
+        if t is not None:
+            cand.append((t, lab["text"], "label"))
+    if p.get("line"):
+        t = _keyword_time(sents, p["line"], start=True)
+        if t is not None:
+            cand.append((t, p["line"], "line"))
+    for kw in p.get("keywords") or ([p["keyword"]] if p.get("keyword") else []):
+        t = _keyword_time(sents, kw)
+        if t is not None:
+            cand.append((t + 0.15, kw, "kw"))
+    prio = {"chapter": 0, "label": 1, "line": 2, "kw": 3}
+    taken = []  # (start, end, style)
+    for t, text, style in sorted(cand, key=lambda c: prio[c[2]]):
+        end = t + _OV_DUR[style]
+        if end > seg_end + 0.5 or (style not in ("label", "chapter") and t < busy_until + 1.0):
+            continue
+        label_blockers = {"label", "chapter"}  # a label sits bottom left, below the punchline line
+        def clashes(t, end):
+            return [x1 for x0, x1, xs in taken if t < x1 + 1.0 and x0 < end + 1.0
+                    and ((style == "label" and xs in label_blockers) or (style != "label" and xs != "label"))]
+        c = clashes(t, end)
+        if c and style == "label":  # a name may come a moment later, right after the chapter card
+            t = max(c) + 1.0
+            end = t + _OV_DUR[style]
+            c = clashes(t, end) or (end > seg_end + 0.5)
+        if c:
+            continue
+        taken.append((t, end, style))
+        job["keywords"].append([max(0, round((t - seg_start) * FPS)), text, style])
+    job["keywords"].sort(key=lambda k: k[0])
+    centre = [e for s0, e, st_ in taken if st_ != "label"]
+    return max([busy_until] + centre)
+
+
+def _keyword_time(sents, kw, start=False):
+    """When kw is spoken: roughly by its position inside the sentence. start=True: when it begins
+    (for the punchline line, so it is on screen while it is being said)."""
+    k = kw.lower().strip(" .,;:!?")
     for s, d, text in sents:
         pos = text.lower().find(k)
         if pos >= 0:  # roughly when the word is spoken inside the sentence

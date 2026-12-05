@@ -27,10 +27,15 @@ def fake_json(self, system, user, temperature=None):
         calls["critic"] += 1
         return {"overall": 6 if calls["critic"] == 1 else 8, "accuracy_issues": [], "cliches": ["delve"], "revision_notes": ["tighter"]}
     if "picture editor" in user:
-        n = len(re.findall(r"^\d+\. \[", user, re.M))
-        return {"plan": [{"paragraph": i, "keyword": "discipline" if i % 3 == 0 else None,
-                          "shots": [{"source": "art", "query": "q", "stock": "s", "idea": "x"},
-                                    {"source": "stock", "query": "s", "stock": "s", "idea": "y"}]} for i in range(n)]}
+        plan = []
+        for idx, text in re.findall(r"^(\d+)\. \[[^\]]*\] (.*)$", user, re.M):
+            w = [x.strip(".,;:!?") for x in text.split() if len(x.strip(".,;:!?")) > 3]
+            plan.append({"paragraph": int(idx), "keywords": w[1:2] + w[5:6],
+                         "line": " ".join(text.split()[:6]).strip(".,;:!?") if int(idx) % 2 else None,
+                         "label": {"text": "Arjuna | Prince of the Pandavas", "at": w[0]} if w and int(idx) % 3 == 0 else None,
+                         "shots": [{"source": "ai", "query": "q", "art": "a", "stock": "s", "idea": "x"},
+                                   {"source": "stock", "query": "s", "stock": "s", "idea": "y"}]})
+        return {"plan": plan}
     if "YouTube metadata" in user:
         return {"description": "d", "chapter_labels": ["a", "b", "c", "d", "e"], "tags": ["x"]}
     raise AssertionError("unexpected json call: " + user[:80])
