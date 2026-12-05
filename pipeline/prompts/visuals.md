@@ -31,12 +31,11 @@ How pictures are chosen (this matters more than anything):
     concrete motif that old films really show: "Ganges Benares bathing
     ghats", "Indian temple procession", "ocean waves", "funeral pyre".
     Never use film for a person or a story scene.
-  * "stock" (at most 1 shot in 10): only timeless textures: oil lamp flame,
-    smoke, incense, dark water, storm clouds, falling ash, candle. Never
-    people, never modern life.
-- Never two stock shots in a row, never the same picture idea twice.
-- Every shot also has "art": a Commons query to use if the main source has
-  nothing (for "art" shots repeat the query).
+  * The remaining ~15%: more "ai" or "art", whichever fits. There is NO stock
+    footage on this channel: no modern video, no generic clips.
+- Never the same picture idea twice in a row.
+- Every shot also has "art": a Commons artwork query to use if the main
+  source has nothing (for "art" shots repeat the query).
 
 {hint}
 
@@ -56,14 +55,13 @@ On-screen text (this channel shows a lot of text; never on verse paragraphs):
   "at" must appear literally in the paragraph. Otherwise null.
 
 For each numbered paragraph below, plan {shots_hint} shots. For each shot:
-- "source": "ai", "art", "film" or "stock"
-- "query": the picture description (ai) or search query (art, film, stock)
+- "source": "ai", "art" or "film"
+- "query": the picture description (ai) or search query (art, film)
 - "art": a Commons artwork query as fallback
-- "stock": a texture stock-footage query as last fallback
 - "idea": 3-8 words: what the picture stands for
 
 Paragraphs:
 {paragraphs}
 
-Return JSON: {{"plan": [{{"paragraph": 0, "keywords": ["..."], "line": null, "label": null, "shots": [{{"source": "ai", "query": "...", "art": "...", "stock": "...", "idea": "..."}}]}}, ...]}}
+Return JSON: {{"plan": [{{"paragraph": 0, "keywords": ["..."], "line": null, "label": null, "shots": [{{"source": "ai", "query": "...", "art": "...", "idea": "..."}}]}}, ...]}}
 Every paragraph index must appear exactly once.

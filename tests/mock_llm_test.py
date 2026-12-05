@@ -33,8 +33,8 @@ def fake_json(self, system, user, temperature=None):
             plan.append({"paragraph": int(idx), "keywords": w[1:2] + w[5:6],
                          "line": " ".join(text.split()[:6]).strip(".,;:!?") if int(idx) % 2 else None,
                          "label": {"text": "Arjuna | Prince of the Pandavas", "at": w[0]} if w and int(idx) % 3 == 0 else None,
-                         "shots": [{"source": "ai", "query": "q", "art": "a", "stock": "s", "idea": "x"},
-                                   {"source": "stock", "query": "s", "stock": "s", "idea": "y"}]})
+                         "shots": [{"source": "ai", "query": "q", "art": "a", "idea": "x"},
+                                   {"source": "art", "query": "s", "art": "s", "idea": "y"}]})
         return {"plan": plan}
     if "YouTube metadata" in user:
         return {"description": "d", "chapter_labels": ["a", "b", "c", "d", "e"], "tags": ["x"]}

@@ -47,7 +47,7 @@ tts:
   pause_after_quote: 1.6
 
 visuals:
-  providers: ["ai", "commons", "pexels", "pixabay", "placeholder"]   # ai = generated paintings, commons = real paintings + archival film
+  providers: ["ai", "commons", "placeholder"]   # ai = generated paintings, commons = real paintings + archival film. No stock footage (pexels/pixabay) on purpose.
   ai:                            # Cloudflare Workers AI (free daily allocation), needs CF_ACCOUNT_ID + CF_API_TOKEN
     model: "@cf/black-forest-labs/flux-1-schnell"   # Apache 2.0
     steps: 4                     # 1-8; more = finer but uses the free allocation faster

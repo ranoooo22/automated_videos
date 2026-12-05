@@ -164,7 +164,7 @@ def main():
             seg_start = bounds[i]
             seg_frames = round(bounds[i + 1] * FPS) - frame_pos
             p = plan[i] if i < len(plan) else {}
-            shots = p.get("shots") or [{"source": "art", "query": "Indian miniature painting", "stock": "oil lamp flame dark"}]
+            shots = p.get("shots") or [{"source": "art", "query": "Indian miniature painting", "art": "Raja Ravi Varma"}]
             job = {"out": str(out / "shots" / f"{i:04d}.mp4"), "frames": seg_frames, "shots": [], "keywords": []}
             if seg["type"] == "quote":
                 v = corpus.get(seg["verse"])

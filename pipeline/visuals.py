@@ -79,23 +79,23 @@ class Fetcher:
         self.stats: dict[str, list[int]] = {}  # kind -> [hits, misses]
         self.misses: list[str] = []
         self.ai_count = 0
+        self.pool: list[dict] = []  # images already in this video, last resort when nothing is found
         self._ai_off = False
 
     def fetch(self, shot: dict, seconds: float) -> dict:
         """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
         Old plans with {"commons", "stock", "prefer"} still work."""
-        src = shot.get("source") or ("art" if shot.get("prefer") == "commons" else "stock")
-        q = shot.get("query") or (shot.get("commons") if src == "art" else shot.get("stock"))
-        art_q = q if src == "art" else shot.get("commons") or shot.get("art")
-        stock_q = shot.get("stock") or (q if src == "stock" else None)
-        if src == "ai":
-            order = [("ai", q), ("art", shot.get("art")), ("stock", stock_q)]
-        elif src == "film":
-            order = [("film", q), ("art", shot.get("art")), ("stock", stock_q)]
+        src = shot.get("source") or ("art" if shot.get("prefer") == "commons" else "ai")
+        q = shot.get("query") or shot.get("commons") or shot.get("stock")
+        art_q = shot.get("art") or shot.get("commons") or (q if src == "art" else None)
+        ai_q = f"{shot['idea']}, {q}" if shot.get("idea") and src != "ai" else q
+        # no stock footage: paintings (generated or real) and, rarely, archival film only
+        if src == "film":
+            order = [("film", q), ("art", art_q), ("ai", ai_q)]
         elif src == "art":
-            order = [("art", q), ("stock", stock_q)]
-        else:
-            order = [("stock", q), ("art", art_q)]
+            order = [("art", q), ("ai", ai_q)]
+        else:  # "ai", and old plans that still say "stock"
+            order = [("ai", q), ("art", art_q)]
         for kind, query in order:
             if not query:
                 continue
@@ -107,13 +107,17 @@ class Fetcher:
                         got = getattr(self, f"_{prov}")({**shot, "commons": qv, "stock": qv}, seconds)
                         if got:
                             self.stats.setdefault(kind, [0, 0])[0] += 1
+                            if got["kind"] == "image":
+                                self.pool.append(got)
                             return got
                     except Exception as e:  # provider down, quota, bad result: just try the next
                         log.warning("%s failed for %r: %s", prov, qv, str(e)[:200])
                         break
             self.stats.setdefault(kind, [0, 0])[1] += 1
-            if kind in ("ai", "art", "film"):
-                self.misses.append(f"{kind}: {query}")
+            self.misses.append(f"{kind}: {query}")
+        if self.pool:  # better a painting seen before (new crop and camera move) than an empty frame
+            self.stats.setdefault("reused", [0, 0])[0] += 1
+            return dict(random.choice(self.pool), source="reused")
         return self._placeholder(shot, seconds)
 
     def _providers(self, kind):

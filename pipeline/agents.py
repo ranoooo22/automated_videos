@@ -256,8 +256,8 @@ def plan_visuals(llm: LLM, cfg: dict, segments: list[dict], durations: list[floa
             except (KeyError, ValueError, TypeError):
                 continue
     story = (idea or {}).get("story", "Indian miniature painting").split("(")[0].strip()
-    generic = [{"source": "ai", "query": f"{story}, a lone figure seen from behind in a vast dim hall", "art": f"{story} painting", "stock": "oil lamp flame dark"},
-               {"source": "stock", "query": "smoke dark slow", "stock": "candle flame dark"}]
+    generic = [{"source": "ai", "query": f"{story}, a lone figure seen from behind in a vast dim hall", "art": f"{story} painting"},
+               {"source": "ai", "query": "a single oil lamp burning on a stone floor of an ancient Indian temple at night", "art": "Raja Ravi Varma"}]
     plan = []
     for i, s in enumerate(segments):
         p = by_idx.get(i) or {}
