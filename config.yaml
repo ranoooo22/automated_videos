@@ -51,7 +51,7 @@ visuals:
   ai:                            # Cloudflare Workers AI (free daily allocation), needs CF_ACCOUNT_ID + CF_API_TOKEN
     model: "@cf/black-forest-labs/flux-1-schnell"   # Apache 2.0
     steps: 4                     # 1-8; more = finer but uses the free allocation faster
-    max_per_video: 80
+    max_per_video: 60            # free allocation (10,000 neurons/day) measured: about 60-70 pictures per day
     look: oil                    # oil | graphic_novel   (workflow input "look" overrides it per run)
     looks:
       oil:
@@ -72,7 +72,7 @@ visuals:
         sources: ["ai"]          # enforced in code: other shots are redrawn by the AI (real works stay only as fallback)
   parallax: true                 # 2.5D camera move from a depth map (Depth Anything V2 Small, CPU)
   dust: true                     # a few drifting dust motes over still pictures
-  seconds_per_shot: [6, 11]
+  seconds_per_shot: [8, 13]      # longer shots: parallax keeps them alive, and the AI allocation lasts a whole video
   resolution: [1920, 1080]
   fps: 25
   commons_categories_hint: >
