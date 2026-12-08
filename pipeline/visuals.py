@@ -67,6 +67,12 @@ def _variants(q: str) -> list[str]:
     return res
 
 
+def _words(t: str) -> set[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
+    return {w for w in re.findall(r"[a-z]{4,}", t) if w not in ("piano", "sonata", "minor", "major", "music")}
+
+
 def _work_key(title: str) -> str:
     """Same painting uploaded twice ('...Sea of fog.jpg' / '...sea of Fog.jpeg') counts once."""
     t = re.sub(r"\.(jpe?g|png|tiff?|webm|ogv|ogg)$", "", title.removeprefix("File:").lower())
@@ -355,6 +361,8 @@ class Fetcher:
                 if re.search(r"backing|bass(es)?\b|stem|karaoke|minus.?one|accompan|metronome|ringtone|excerpt|sample|part \d|track \d",
                              p["title"].lower()):
                     continue  # a single orchestra part or a backing track is not a piece of music
+                if not _words(q) & _words(p["title"] + " " + _strip_html(meta.get("Artist", {}).get("value", ""))):
+                    continue  # full-text search also finds audiobooks and lectures: composer or piece must be named
                 if dur and dur < min_seconds:
                     continue
                 if (ii.get("size") or 0) > 120e6:
